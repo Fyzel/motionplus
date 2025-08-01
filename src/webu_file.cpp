@@ -17,13 +17,13 @@
 */
 
 #include "motionplus.hpp"
+#include "util.hpp"
+#include "camera.hpp"
 #include "conf.hpp"
 #include "logger.hpp"
-#include "util.hpp"
 #include "picture.hpp"
 #include "webu.hpp"
 #include "webu_ans.hpp"
-#include "webu_common.hpp"
 #include "webu_file.hpp"
 #include "dbse.hpp"
 
@@ -35,29 +35,14 @@ static ssize_t webu_file_reader (void *cls, uint64_t pos, char *buf, size_t max)
     return (ssize_t)fread (buf, 1, max, webu_ans->req_file);
 }
 
-/* Close the requested file */
-static void webu_file_free (void *cls)
-{
-    cls_webu_ans *webu_ans =(cls_webu_ans *)cls;
-
-    if (webu_ans->req_file != nullptr) {
-        myfclose(webu_ans->req_file);
-        webu_ans->req_file = nullptr;
-    }
-
-}
-
-/****************************************************/
-
 void cls_webu_file::main() {
     mhdrslt retcd;
     struct stat statbuf;
     struct MHD_Response *response;
     std::string full_nm;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
-    lst_movies movies;
-    it_movies  m_it;
+    vec_files flst;
+    int indx;
+    std::string sql;
 
     /*If we have not fully started yet, simply return*/
     if (app->dbse == NULL) {
@@ -65,9 +50,9 @@ void cls_webu_file::main() {
         return;
     }
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "movies") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "movies") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Movies via webcontrol disabled");
                 webua->bad_request();
                 return;
@@ -77,16 +62,20 @@ void cls_webu_file::main() {
         }
     }
 
-    app->dbse->movielist_get(webua->cam->device_id, &movies);
-    if (movies.size() == 0) {
+
+    sql  = " select * from motionplus ";
+    sql += " where device_id = " + std::to_string(webua->cam->cfg->device_id);
+    sql += " order by file_dtl, file_tml;";
+    app->dbse->filelist_get(sql, flst);
+    if (flst.size() == 0) {
         webua->bad_request();
         return;
     }
 
     full_nm = "";
-    for (m_it = movies.begin(); m_it != movies.end();m_it++) {
-        if (m_it->movie_nm == webua->uri_cmd2) {
-            full_nm = m_it->full_nm;
+    for (indx=0;indx<flst.size();indx++) {
+        if (flst[indx].file_nm == webua->uri_cmd2) {
+            full_nm = flst[indx].full_nm;
         }
     }
 
@@ -109,8 +98,7 @@ void cls_webu_file::main() {
         response = MHD_create_response_from_callback (
             (size_t)statbuf.st_size, 32 * 1024
             , &webu_file_reader
-            , webua
-            , &webu_file_free);
+            , webua, NULL);
         if (response == NULL) {
             if (webua->req_file != nullptr) {
                 myfclose(webua->req_file);

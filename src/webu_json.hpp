@@ -24,11 +24,11 @@
             ~cls_webu_json();
             void main();
         private:
-            ctx_motapp      *app;
+            cls_motapp      *app;
             cls_webu        *webu;
             cls_webu_ans    *webua;
-            void parms_item(ctx_config *conf, int indx_parm);
-            void parms_one(ctx_config *conf);
+            void parms_item(cls_config *conf, int indx_parm);
+            void parms_one(cls_config *conf);
             void parms_all();
             void cameras_list();
             void categories_list();
@@ -37,6 +37,8 @@
             void movies();
             void status_vars(int indx_cam);
             void status();
+            void loghistory();
+            std::string escstr(std::string invar);
     };
 
 #endif /* _INCLUDE_WEBU_JSON_HPP_ */

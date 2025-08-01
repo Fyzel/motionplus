@@ -82,6 +82,27 @@ AS_IF([test "${MHTTP}" != "yes" ], [
 CPPFLAGS="$HOLD_CPPFLAGS"
 
 ##############################################################################
+###  Check zlib - Required.  Needed for stream/webcontrol
+##############################################################################
+AS_IF([pkgconf zlib ], [
+    TEMP_CPPFLAGS="$TEMP_CPPFLAGS "`pkgconf --cflags zlib`
+    TEMP_LIBS="$TEMP_LIBS "`pkgconf --libs zlib`
+  ],[
+    AC_MSG_ERROR([Required package zlib not found, please check motionplus_guide.html and install necessary dependencies])
+  ]
+)
+HOLD_CPPFLAGS="$CPPFLAGS"
+CPPFLAGS="$CPPFLAGS $TEMP_CPPFLAGS"
+AC_CHECK_HEADERS(zlib.h,[ZLIB="yes"],[ZLIB="no"])
+AC_MSG_CHECKING(zlib libraries)
+AC_MSG_RESULT($ZLIB)
+AS_IF([test "${ZLIB}" != "yes" ], [
+    AC_MSG_ERROR([Required package zlib not found, please check motionplus_guide.html and install necessary dependencies])
+  ]
+)
+CPPFLAGS="$HOLD_CPPFLAGS"
+
+##############################################################################
 ###  Check setting/getting thread names
 ##############################################################################
 AC_CHECK_HEADERS(pthread_np.h,[PTHREAD_NP="yes"],[PTHREAD_NP="no"])
@@ -618,12 +639,12 @@ AC_ARG_WITH([clang-flags],
     [CLANG_FLAGS=no])
 
 AS_IF([test "${DEVELOPER_FLAGS}" = "yes"], [
-    TEMP_CPPFLAGS="$TEMP_CPPFLAGS -W -pedantic -Werror -Wall -Wextra -Wconversion -Wformat -Wshadow -Wpointer-arith -Wwrite-strings -Wredundant-decls -ggdb -g3"
+    TEMP_CPPFLAGS="$TEMP_CPPFLAGS -W -pedantic -Werror -Wall -Wextra -Wconversion -Wformat -Wshadow -Wpointer-arith -Wwrite-strings -Wredundant-decls -Wno-sign-conversion -Wno-sign-compare -ggdb -g3"
   ],[
     AS_IF([test "${CLANG_FLAGS}" = "yes"], [
-      TEMP_CPPFLAGS="$TEMP_CPPFLAGS -W -pedantic -Werror -Wall -Wextra -Wconversion -Wformat -Wshadow -Wpointer-arith -Wwrite-strings -Wredundant-decls -ggdb -g3 -Wno-c11-extensions"
+      TEMP_CPPFLAGS="$TEMP_CPPFLAGS -W -pedantic -Werror -Wall -Wextra -Wconversion -Wformat -Wshadow -Wpointer-arith -Wwrite-strings -Wredundant-decls -Wno-c11-extensions -Wno-sign-conversion -Wno-sign-compare -ggdb -g3 "
     ],[
-      TEMP_CPPFLAGS="$TEMP_CPPFLAGS -W -O3 -Wall -Wextra -Wconversion -Wformat -Wshadow -Wpointer-arith -Wwrite-strings -Wredundant-decls -ggdb -g3"
+      TEMP_CPPFLAGS="$TEMP_CPPFLAGS -W -O3 -Wall -Wextra -Wconversion -Wformat -Wshadow -Wpointer-arith -Wwrite-strings -Wredundant-decls -Wno-sign-conversion -Wno-sign-compare -ggdb -g3 "
     ])
   ])
 
@@ -640,7 +661,7 @@ AC_CONFIG_FILES([
   data/camera3-dist.conf
   data/sound1-dist.conf
   data/motionplus-dist.conf
-  data/motionplus.service
+  data/motionplus-dist.service
 ])
 
 AC_OUTPUT

@@ -33,11 +33,12 @@
 
         class cls_libcam {
             public:
-                cls_libcam(ctx_dev *p_cam);
+                cls_libcam(cls_camera *p_cam);
                 ~cls_libcam();
                 int next(ctx_image_data *img_data);
+                void noimage();
             private:
-                ctx_dev     *cam;
+                cls_camera  *cam;
                 ctx_params  *params;
 
                 std::unique_ptr<libcamera::CameraManager>          cam_mgr;
@@ -49,16 +50,11 @@
                 std::queue<libcamera::Request *>   req_queue;
                 libcamera::ControlList             controls;
                 ctx_imgmap              membuf;
-                bool                    started_cam;
-                bool                    started_mgr;
-                bool                    started_aqr;
-                bool                    started_req;
-
-                std::string             conf_libcam_params;
-                std::string             conf_libcam_device;
-                int                     conf_width;
-                int                     conf_height;
-
+                bool    started_cam;
+                bool    started_mgr;
+                bool    started_aqr;
+                bool    started_req;
+                int     reconnect_count;
                 void log_orientation();
                 void log_controls();
                 void log_draft();
@@ -83,9 +79,12 @@
         #define LIBCAMVER 0
         class cls_libcam {
             public:
-                cls_libcam(ctx_dev *p_cam);
+                cls_libcam(cls_camera *p_cam);
                 ~cls_libcam();
                 int next(ctx_image_data *img_data);
+                void noimage();
+            private:
+                cls_camera  *cam;
         };
     #endif
 

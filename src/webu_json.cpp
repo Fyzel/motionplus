@@ -17,40 +17,47 @@
 */
 
 #include "motionplus.hpp"
+#include "util.hpp"
+#include "camera.hpp"
 #include "conf.hpp"
 #include "logger.hpp"
-#include "util.hpp"
 #include "webu.hpp"
 #include "webu_ans.hpp"
-#include "webu_common.hpp"
 #include "webu_json.hpp"
 #include "dbse.hpp"
 
-void cls_webu_json::parms_item(ctx_config *conf, int indx_parm)
+std::string cls_webu_json::escstr(std::string invar)
 {
+    std::string  outvar;
     size_t indx;
+    for (indx = 0; indx <invar.length(); indx++) {
+        if (invar[indx] == '\\' ||
+            invar[indx] == '\"') {
+                outvar += '\\';
+            }
+        outvar += invar[indx];
+    }
+    return outvar;
+}
+
+void cls_webu_json::parms_item(cls_config *conf, int indx_parm)
+{
     std::string parm_orig, parm_val, parm_list, parm_enable;
 
     parm_orig = "";
     parm_val = "";
     parm_list = "";
 
-    if (app->conf->webcontrol_parms < WEBUI_LEVEL_LIMITED) {
+    if (app->cfg->webcontrol_parms < PARM_LEVEL_LIMITED) {
         parm_enable = "false";
     } else {
         parm_enable = "true";
     }
 
-    conf_edit_get(conf, config_parms[indx_parm].parm_name
+    conf->edit_get(config_parms[indx_parm].parm_name
         , parm_orig, config_parms[indx_parm].parm_cat);
 
-    for (indx = 0; indx < parm_orig.length(); indx++) {
-        if ((parm_orig[indx] == '"') ||
-            (parm_orig[indx] == '\\')) {
-            parm_val += '\\';
-        }
-        parm_val += parm_orig[indx];
-    }
+    parm_val = escstr(parm_orig);
 
     if (config_parms[indx_parm].parm_type == PARM_TYP_INT) {
         webua->resp_page +=
@@ -59,7 +66,7 @@ void cls_webu_json::parms_item(ctx_config *conf, int indx_parm)
             " \"value\":" + parm_val +
             ",\"enabled\":" + parm_enable +
             ",\"category\":" + std::to_string(config_parms[indx_parm].parm_cat) +
-            ",\"type\":\"" + conf_type_desc(config_parms[indx_parm].parm_type) + "\"" +
+            ",\"type\":\"" + conf->type_desc(config_parms[indx_parm].parm_type) + "\"" +
             "}";
 
     } else if (config_parms[indx_parm].parm_type == PARM_TYP_BOOL) {
@@ -70,7 +77,7 @@ void cls_webu_json::parms_item(ctx_config *conf, int indx_parm)
                 " \"value\":true" +
                 ",\"enabled\":" + parm_enable +
                 ",\"category\":" + std::to_string(config_parms[indx_parm].parm_cat) +
-                ",\"type\":\"" + conf_type_desc(config_parms[indx_parm].parm_type) + "\""+
+                ",\"type\":\"" + conf->type_desc(config_parms[indx_parm].parm_type) + "\""+
                 "}";
         } else {
             webua->resp_page +=
@@ -79,11 +86,11 @@ void cls_webu_json::parms_item(ctx_config *conf, int indx_parm)
                 " \"value\":false" +
                 ",\"enabled\":" + parm_enable +
                 ",\"category\":" + std::to_string(config_parms[indx_parm].parm_cat) +
-                ",\"type\":\"" + conf_type_desc(config_parms[indx_parm].parm_type) + "\"" +
+                ",\"type\":\"" + conf->type_desc(config_parms[indx_parm].parm_type) + "\"" +
                 "}";
         }
     } else if (config_parms[indx_parm].parm_type == PARM_TYP_LIST) {
-        conf_edit_list(conf, config_parms[indx_parm].parm_name
+        conf->edit_list(config_parms[indx_parm].parm_name
             , parm_list, config_parms[indx_parm].parm_cat);
 
         webua->resp_page +=
@@ -92,7 +99,7 @@ void cls_webu_json::parms_item(ctx_config *conf, int indx_parm)
             " \"value\": \"" + parm_val + "\"" +
             ",\"enabled\":" + parm_enable +
             ",\"category\":" + std::to_string(config_parms[indx_parm].parm_cat) +
-            ",\"type\":\"" + conf_type_desc(config_parms[indx_parm].parm_type) + "\"" +
+            ",\"type\":\"" + conf->type_desc(config_parms[indx_parm].parm_type) + "\"" +
             ",\"list\":" + parm_list +
             "}";
 
@@ -103,12 +110,12 @@ void cls_webu_json::parms_item(ctx_config *conf, int indx_parm)
             " \"value\":\"" + parm_val + "\"" +
             ",\"enabled\":" + parm_enable +
             ",\"category\":" + std::to_string(config_parms[indx_parm].parm_cat) +
-            ",\"type\":\""+ conf_type_desc(config_parms[indx_parm].parm_type) + "\"" +
+            ",\"type\":\""+ conf->type_desc(config_parms[indx_parm].parm_type) + "\"" +
             "}";
     }
 }
 
-void cls_webu_json::parms_one(ctx_config *conf)
+void cls_webu_json::parms_one(cls_config *conf)
 {
     int indx_parm;
     bool first;
@@ -117,7 +124,7 @@ void cls_webu_json::parms_one(ctx_config *conf)
     indx_parm = 0;
     first = true;
     while ((config_parms[indx_parm].parm_name != "") ) {
-        if (config_parms[indx_parm].webui_level == WEBUI_LEVEL_NEVER) {
+        if (config_parms[indx_parm].webui_level == PARM_LEVEL_NEVER) {
             indx_parm++;
             continue;
         }
@@ -129,8 +136,8 @@ void cls_webu_json::parms_one(ctx_config *conf)
         }
         /* Allow limited parameters to be read only to the web page */
         if ((config_parms[indx_parm].webui_level >
-                app->conf->webcontrol_parms) &&
-            (config_parms[indx_parm].webui_level > WEBUI_LEVEL_LIMITED)) {
+                app->cfg->webcontrol_parms) &&
+            (config_parms[indx_parm].webui_level > PARM_LEVEL_LIMITED)) {
 
             webua->resp_page +=
                 "\""+config_parms[indx_parm].parm_name+"\"" +
@@ -138,7 +145,7 @@ void cls_webu_json::parms_one(ctx_config *conf)
                 " \"value\":\"\"" +
                 ",\"enabled\":false" +
                 ",\"category\":" + std::to_string(config_parms[indx_parm].parm_cat) +
-                ",\"type\":\""+ conf_type_desc(config_parms[indx_parm].parm_type) + "\"";
+                ",\"type\":\""+ conf->type_desc(config_parms[indx_parm].parm_type) + "\"";
 
             if (config_parms[indx_parm].parm_type == PARM_TYP_LIST) {
                 webua->resp_page += ",\"list\":[\"na\"]";
@@ -158,12 +165,12 @@ void cls_webu_json::parms_all()
 
     webua->resp_page += "{";
     webua->resp_page += "\"default\": ";
-    parms_one(app->conf);
+    parms_one(app->cfg);
 
     for (indx_cam=0; indx_cam<app->cam_cnt; indx_cam++) {
         webua->resp_page += ",\"cam" +
-            std::to_string(app->cam_list[indx_cam]->device_id) + "\": ";
-        parms_one(app->cam_list[indx_cam]->conf);
+            std::to_string(app->cam_list[indx_cam]->cfg->device_id) + "\": ";
+        parms_one(app->cam_list[indx_cam]->cfg);
     }
     webua->resp_page += "}";
 }
@@ -173,20 +180,24 @@ void cls_webu_json::cameras_list()
     int indx_cam;
     std::string response;
     std::string strid;
-    ctx_dev     *cam;
+    cls_camera     *cam;
 
     webua->resp_page += "{\"count\" : " + std::to_string(app->cam_cnt);
 
     for (indx_cam=0; indx_cam<app->cam_cnt; indx_cam++) {
         cam = app->cam_list[indx_cam];
-        strid =std::to_string(cam->device_id);
+        strid =std::to_string(cam->cfg->device_id);
         webua->resp_page += ",\"" + std::to_string(indx_cam) + "\":";
-        if (cam->conf->device_name == "") {
+        if (cam->cfg->device_name == "") {
             webua->resp_page += "{\"name\": \"camera " + strid + "\"";
         } else {
-            webua->resp_page += "{\"name\": \"" + cam->conf->device_name + "\"";
+            webua->resp_page += "{\"name\": \"" + escstr(cam->cfg->device_name) + "\"";
         }
         webua->resp_page += ",\"id\": " + strid;
+        webua->resp_page += ",\"all_xpct_st\": " + std::to_string(cam->all_loc.xpct_st);
+        webua->resp_page += ",\"all_xpct_en\": " + std::to_string(cam->all_loc.xpct_en);
+        webua->resp_page += ",\"all_ypct_st\": " + std::to_string(cam->all_loc.ypct_st);
+        webua->resp_page += ",\"all_ypct_en\": " + std::to_string(cam->all_loc.ypct_en);
         webua->resp_page += ",\"url\": \"" + webua->hostfull + "/" + strid + "/\"} ";
     }
     webua->resp_page += "}";
@@ -207,8 +218,8 @@ void cls_webu_json::categories_list()
         }
         webua->resp_page += "\"" + std::to_string(indx_cat) + "\": ";
 
-        catnm_long = conf_cat_desc((enum PARM_CAT)indx_cat, false);
-        catnm_short = conf_cat_desc((enum PARM_CAT)indx_cat, true);
+        catnm_long = webua->app->cfg->cat_desc((enum PARM_CAT)indx_cat, false);
+        catnm_short = webua->app->cfg->cat_desc((enum PARM_CAT)indx_cat, true);
 
         webua->resp_page += "{\"name\":\"" + catnm_short + "\",\"display\":\"" + catnm_long + "\"}";
 
@@ -238,21 +249,19 @@ void cls_webu_json::config()
 
 void cls_webu_json::movies_list()
 {
-    int indx;
+    int indx, indx2;
     std::string response;
     char fmt[PATH_MAX];
-    lst_movies movielist;
-    it_movies m_it;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
+    vec_files flst;
+    std::string sql;
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "movies") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "movies") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Movies via webcontrol disabled");
                 webua->resp_page += "{\"count\" : 0} ";
                 webua->resp_page += ",\"device_id\" : ";
-                webua->resp_page += std::to_string(webua->cam->device_id);
+                webua->resp_page += std::to_string(webua->cam->cfg->device_id);
                 webua->resp_page += "}";
                 return;
             } else {
@@ -261,47 +270,50 @@ void cls_webu_json::movies_list()
         }
     }
 
-    app->dbse->movielist_get(webua->cam->device_id, &movielist);
+    sql  = " select * from motionplus ";
+    sql += " where device_id = " + std::to_string(webua->cam->cfg->device_id);
+    sql += " order by file_dtl, file_tml;";
+    app->dbse->filelist_get(sql, flst);
 
     webua->resp_page += "{";
     indx = 0;
-    for (m_it = movielist.begin(); m_it != movielist.end(); m_it++){
-        if (m_it->found == true) {
-            if ((m_it->movie_sz/1000) < 1000) {
+    for (indx2=0;indx2<flst.size();indx2++){
+        if (flst[indx2].found == true) {
+            if ((flst[indx2].file_sz/1000) < 1000) {
                 snprintf(fmt,PATH_MAX,"%.1fKB"
-                    ,((double)m_it->movie_sz/1000));
-            } else if ((m_it->movie_sz/1000000) < 1000) {
+                    ,((double)flst[indx2].file_sz/1000));
+            } else if ((flst[indx2].file_sz/1000000) < 1000) {
                 snprintf(fmt,PATH_MAX,"%.1fMB"
-                    ,((double)m_it->movie_sz/1000000));
+                    ,((double)flst[indx2].file_sz/1000000));
             } else {
                 snprintf(fmt,PATH_MAX,"%.1fGB"
-                    ,((double)m_it->movie_sz/1000000000));
+                    ,((double)flst[indx2].file_sz/1000000000));
             }
             webua->resp_page += "\""+ std::to_string(indx) + "\":";
 
             webua->resp_page += "{\"name\": \"";
-            webua->resp_page += m_it->movie_nm + "\"";
+            webua->resp_page += escstr(flst[indx2].file_nm) + "\"";
 
             webua->resp_page += ",\"size\": \"";
             webua->resp_page += std::string(fmt) + "\"";
 
             webua->resp_page += ",\"date\": \"";
-            webua->resp_page += std::to_string(m_it->movie_dtl) + "\"";
+            webua->resp_page += std::to_string(flst[indx2].file_dtl) + "\"";
 
             webua->resp_page += ",\"time\": \"";
-            webua->resp_page += m_it->movie_tmc + "\"";
+            webua->resp_page += flst[indx2].file_tmc + "\"";
 
             webua->resp_page += ",\"diff_avg\": \"";
-            webua->resp_page += std::to_string(m_it->diff_avg) + "\"";
+            webua->resp_page += std::to_string(flst[indx2].diff_avg) + "\"";
 
             webua->resp_page += ",\"sdev_min\": \"";
-            webua->resp_page += std::to_string(m_it->sdev_min) + "\"";
+            webua->resp_page += std::to_string(flst[indx2].sdev_min) + "\"";
 
             webua->resp_page += ",\"sdev_max\": \"";
-            webua->resp_page += std::to_string(m_it->sdev_max) + "\"";
+            webua->resp_page += std::to_string(flst[indx2].sdev_max) + "\"";
 
             webua->resp_page += ",\"sdev_avg\": \"";
-            webua->resp_page += std::to_string(m_it->sdev_avg) + "\"";
+            webua->resp_page += std::to_string(flst[indx2].sdev_avg) + "\"";
 
             webua->resp_page += "}";
             webua->resp_page += ",";
@@ -310,7 +322,7 @@ void cls_webu_json::movies_list()
     }
     webua->resp_page += "\"count\" : " + std::to_string(indx);
     webua->resp_page += ",\"device_id\" : ";
-    webua->resp_page += std::to_string(webua->cam->device_id);
+    webua->resp_page += std::to_string(webua->cam->cfg->device_id);
     webua->resp_page += "}";
 }
 
@@ -334,7 +346,7 @@ void cls_webu_json::movies()
     } else {
         indx_req = -1;
         for (indx_cam=0; indx_cam<app->cam_cnt; indx_cam++) {
-            if (webua->cam->device_id == app->cam_list[indx_cam]->device_id){
+            if (webua->cam->cfg->device_id == app->cam_list[indx_cam]->cfg->device_id){
                 indx_req = indx_cam;
             }
         }
@@ -351,14 +363,14 @@ void cls_webu_json::status_vars(int indx_cam)
     char buf[32];
     struct tm timestamp_tm;
     struct timespec curr_ts;
-    ctx_dev *cam;
+    cls_camera *cam;
 
     cam = app->cam_list[indx_cam];
 
     webua->resp_page += "{";
 
-    webua->resp_page += "\"name\":\"" + cam->conf->device_name+"\"";
-    webua->resp_page += ",\"id\":" + std::to_string(cam->device_id);
+    webua->resp_page += "\"name\":\"" + escstr(cam->cfg->device_name)+"\"";
+    webua->resp_page += ",\"id\":" + std::to_string(cam->cfg->device_id);
     webua->resp_page += ",\"width\":" + std::to_string(cam->imgs.width);
     webua->resp_page += ",\"height\":" + std::to_string(cam->imgs.height);
     webua->resp_page += ",\"fps\":" + std::to_string(cam->lastrate);
@@ -396,6 +408,8 @@ void cls_webu_json::status_vars(int indx_cam)
         webua->resp_page += ",\"pause\":false";
     }
 
+    webua->resp_page += ",\"user_pause\":\"" + cam->user_pause +"\"";
+
     webua->resp_page += "}";
 }
 
@@ -411,12 +425,50 @@ void cls_webu_json::status()
     webua->resp_page += "{\"count\" : " + std::to_string(app->cam_cnt);
         for (indx_cam=0; indx_cam<app->cam_cnt; indx_cam++) {
             webua->resp_page += ",\"cam" +
-                std::to_string(app->cam_list[indx_cam]->device_id) + "\": ";
+                std::to_string(app->cam_list[indx_cam]->cfg->device_id) + "\": ";
             status_vars(indx_cam);
         }
     webua->resp_page += "}";
 
     webua->resp_page += "}";
+}
+
+void cls_webu_json::loghistory()
+{
+    int indx, cnt;
+    bool frst;
+
+    webua->resp_type = WEBUI_RESP_JSON;
+    webua->resp_page = "";
+
+    frst = true;
+    cnt = 0;
+
+    pthread_mutex_lock(&motlog->mutex_log);
+        for (indx=0; indx<motlog->log_vec.size();indx++) {
+            if (motlog->log_vec[indx].log_nbr > mtoi(webua->uri_cmd2)) {
+                if (frst == true) {
+                    webua->resp_page += "{";
+                    frst = false;
+                } else {
+                    webua->resp_page += ",";
+                }
+                webua->resp_page += "\"" + std::to_string(indx) +"\" : {";
+                webua->resp_page += "\"lognbr\" :\"" +
+                    std::to_string(motlog->log_vec[indx].log_nbr) + "\", ";
+                webua->resp_page += "\"logmsg\" :\"" +
+                    escstr(motlog->log_vec[indx].log_msg.substr(0,
+                        motlog->log_vec[indx].log_msg.length()-1)) + "\" ";
+                webua->resp_page += "}";
+                cnt++;
+            }
+        }
+    pthread_mutex_unlock(&motlog->mutex_log);
+    if (frst == true) {
+        webua->resp_page += "{\"0\":\"\" ";
+    }
+    webua->resp_page += ",\"count\":\""+std::to_string(cnt)+"\"}";
+
 }
 
 void cls_webu_json::main()
@@ -428,6 +480,8 @@ void cls_webu_json::main()
             movies();
         } else if (webua->uri_cmd1 == "status.json") {
             status();
+        } else if (webua->uri_cmd1 == "log") {
+            loghistory();
         } else {
             webua->bad_request();
             pthread_mutex_unlock(&app->mutex_post);

@@ -16,8 +16,8 @@
  *
  */
 #include "motionplus.hpp"
-#include "conf.hpp"
 #include "util.hpp"
+#include "conf.hpp"
 #include "logger.hpp"
 
 cls_log *motlog;
@@ -53,9 +53,40 @@ void ff_log(void *var1, int errnbr, const char *fmt, va_list vlist)
 
     fflvl = ((motlog->log_fflevel -2) * 8);
 
-    if (errnbr < fflvl) {
+    if (errnbr <= fflvl ) {
         MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO,"%s",buff );
     }
+}
+
+void cls_log::log_history_init()
+{
+    int             indx;
+    ctx_log_item    log_item;
+
+    log_item.log_msg= "";
+    for (indx=0;indx<200;indx++){
+        log_item.log_nbr = indx;
+        log_vec.push_back(log_item);
+    }
+}
+
+void cls_log::log_history_add(std::string msg)
+{
+    int indx, mx;
+
+    mx = (int)log_vec.size();
+    for (indx=0;indx<mx-1;indx++) {
+        log_vec[indx].log_nbr = log_vec[indx+1].log_nbr;
+        log_vec[indx].log_msg = log_vec[indx+1].log_msg;
+    }
+
+    /*Arbritrary large number*/
+    if (log_vec[mx-1].log_nbr >50000000L) {
+        log_history_init();
+    }
+    log_vec[mx-1].log_nbr++;
+    log_vec[mx-1].log_msg = msg;
+
 }
 
 void cls_log::write_flood(int loglvl)
@@ -79,6 +110,7 @@ void cls_log::write_flood(int loglvl)
         fputs(flood_repeats, stderr);
         fflush(stderr);
     }
+    log_history_add(flood_repeats);
 }
 
 void cls_log::write_norm(int loglvl, uint prefixlen)
@@ -102,6 +134,7 @@ void cls_log::write_norm(int loglvl, uint prefixlen)
         fputs(msg_full, stderr);
         fflush(stderr);
     }
+    log_history_add(msg_full);
 }
 
 void cls_log::add_errmsg(int flgerr, int err_save)
@@ -135,7 +168,7 @@ void cls_log::add_errmsg(int flgerr, int err_save)
 void cls_log::set_mode(int mode_new)
 {
     if ((log_mode != LOGMODE_SYSLOG) && (mode_new == LOGMODE_SYSLOG)) {
-        openlog("restream", LOG_PID, LOG_USER);
+        openlog("motionplus", LOG_PID, LOG_USER);
     }
     if ((log_mode == LOGMODE_SYSLOG) && (mode_new != LOGMODE_SYSLOG)) {
         closelog();
@@ -191,7 +224,7 @@ void cls_log::write_msg(int loglvl, int msg_type, int flgerr, int flgfnc, ...)
         return;
     }
 
-    pthread_mutex_lock(&mtx);
+    pthread_mutex_lock(&mutex_log);
 
     err_save = errno;
     memset(msg_full, 0, sizeof(msg_full));
@@ -229,7 +262,7 @@ void cls_log::write_msg(int loglvl, int msg_type, int flgerr, int flgfnc, ...)
     if ((flood_cnt <= 5000) &&
         mystreq(msg_flood, &msg_full[prefixlen])) {
         flood_cnt++;
-        pthread_mutex_unlock(&mtx);
+        pthread_mutex_unlock(&mutex_log);
         return;
     }
 
@@ -237,41 +270,48 @@ void cls_log::write_msg(int loglvl, int msg_type, int flgerr, int flgfnc, ...)
 
     write_norm(loglvl, prefixlen);
 
-    pthread_mutex_unlock(&mtx);
+    pthread_mutex_unlock(&mutex_log);
 
 }
 
-void cls_log::log_stop()
+void cls_log::shutdown()
 {
     if (log_file_ptr != nullptr) {
-        MOTPLS_LOG(NTC, TYPE_ALL, NO_ERRNO, "Closing log_file (%s)."
-            , log_file_name.c_str());
         myfclose(log_file_ptr);
         log_file_ptr = nullptr;
     }
 }
 
-cls_log::cls_log(ctx_motapp *p_motapp)
+void cls_log::startup()
 {
-    c_motapp = p_motapp;
+    motlog->log_level = app->cfg->log_level;
+    motlog->log_fflevel = app->cfg->log_fflevel;
+    motlog->set_log_file(app->cfg->log_file);
+}
+
+cls_log::cls_log(cls_motapp *p_app)
+{
+    app = p_app;
     log_mode = LOGMODE_NONE;
     log_level = LEVEL_DEFAULT;
+    log_fflevel = 4;
     log_file_ptr  = nullptr;
     log_file_name = "";
     flood_cnt = 0;
+    restart = false;
     set_mode(LOGMODE_SYSLOG);
-    pthread_mutex_init(&mtx, NULL);
+    pthread_mutex_init(&mutex_log, NULL);
     memset(msg_prefix,0,sizeof(msg_prefix));
     memset(msg_flood,0,sizeof(msg_flood));
     memset(msg_full,0,sizeof(msg_full));
-
+    log_history_init();
     av_log_set_callback(ff_log);
 }
 
 cls_log::~cls_log()
 {
-    log_stop();
-    pthread_mutex_destroy(&mtx);
+    shutdown();
+    pthread_mutex_destroy(&mutex_log);
 }
 
 

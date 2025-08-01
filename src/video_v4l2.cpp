@@ -17,9 +17,10 @@
 */
 
 #include "motionplus.hpp"
+#include "util.hpp"
+#include "camera.hpp"
 #include "conf.hpp"
 #include "logger.hpp"
-#include "util.hpp"
 #include "rotate.hpp"
 #include "video_convert.hpp"
 #include "video_v4l2.hpp"
@@ -79,10 +80,10 @@ int cls_v4l2cam::xioctl(unsigned long request, void *arg)
     if (fd_device < 0) {
         return -1;
     }
-
+    cam->watchdog = cam->cfg->watchdog_tmo;
     do {
         retcd = ioctl(fd_device, request, arg);
-    } while (-1 == retcd && EINTR == errno && !finish);
+    } while (-1 == retcd && EINTR == errno);
 
     return retcd;
 }
@@ -96,22 +97,24 @@ void cls_v4l2cam::device_close()
 /* Print the device controls to the log */
 void cls_v4l2cam::ctrls_log()
 {
-    it_v4l2ctrl it;
+    int indx;
+    ctx_v4l2ctrl_item *itm;
 
     if (device_ctrls.size() >0) {
         MOTPLS_LOG(INF, TYPE_VIDEO, NO_ERRNO, _("---------Controls---------"));
         MOTPLS_LOG(INF, TYPE_VIDEO, NO_ERRNO, _("  V4L2 ID :  Name : Range"));
-        for (it = device_ctrls.begin();it!=device_ctrls.end();it++){
-            if (it->ctrl_menuitem) {
+        for (indx=0;indx<device_ctrls.size();indx++){
+            itm = &device_ctrls[indx];
+            if (itm->ctrl_menuitem) {
                 MOTPLS_LOG(INF, TYPE_VIDEO, NO_ERRNO, "  %s : %s"
-                    ,it->ctrl_iddesc.c_str()
-                    ,it->ctrl_name.c_str());
+                    ,itm->ctrl_iddesc.c_str()
+                    ,itm->ctrl_name.c_str());
             } else {
                 MOTPLS_LOG(INF, TYPE_VIDEO, NO_ERRNO, "%s : %s : %d to %d"
-                    ,it->ctrl_iddesc.c_str()
-                    ,it->ctrl_name.c_str()
-                    ,it->ctrl_minimum
-                    ,it->ctrl_maximum);
+                    ,itm->ctrl_iddesc.c_str()
+                    ,itm->ctrl_name.c_str()
+                    ,itm->ctrl_minimum
+                    ,itm->ctrl_maximum);
             }
         }
         MOTPLS_LOG(INF, TYPE_VIDEO, NO_ERRNO, "--------------------------");
@@ -185,31 +188,32 @@ void cls_v4l2cam::ctrls_list()
 /* Set the control array items to the device */
 void cls_v4l2cam::ctrls_set()
 {
-    int retcd;
+    int retcd, indx;
     struct v4l2_control vid_ctrl;
-    it_v4l2ctrl it;
+    ctx_v4l2ctrl_item *itm;
 
     if (fd_device == -1) {
         return;
     }
 
-    for (it = device_ctrls.begin();it!=device_ctrls.end();it++) {
-        if (it->ctrl_menuitem == false) {
-            if (it->ctrl_currval != it->ctrl_newval) {
+    for (indx=0;indx<device_ctrls.size();indx++) {
+        itm = &device_ctrls[indx];
+        if (itm->ctrl_menuitem == false) {
+            if (itm->ctrl_currval != itm->ctrl_newval) {
                 memset(&vid_ctrl, 0, sizeof (struct v4l2_control));
-                vid_ctrl.id = it->ctrl_id;
-                vid_ctrl.value = it->ctrl_newval;
+                vid_ctrl.id = itm->ctrl_id;
+                vid_ctrl.value = itm->ctrl_newval;
                 retcd = xioctl(VIDIOC_S_CTRL, &vid_ctrl);
                 if (retcd < 0) {
                     MOTPLS_LOG(WRN, TYPE_VIDEO, SHOW_ERRNO
                         ,_("setting control %s \"%s\" to %d failed with return code %d")
-                        ,it->ctrl_iddesc.c_str(), it->ctrl_name.c_str()
-                        ,it->ctrl_newval, retcd);
+                        ,itm->ctrl_iddesc.c_str(), itm->ctrl_name.c_str()
+                        ,itm->ctrl_newval, retcd);
                 } else {
                     MOTPLS_LOG(INF, TYPE_VIDEO, NO_ERRNO
                         ,_("Set control \"%s\" to value %d")
-                        ,it->ctrl_name.c_str(), it->ctrl_newval);
-                   it->ctrl_currval = it->ctrl_newval;
+                        ,itm->ctrl_name.c_str(), itm->ctrl_newval);
+                   itm->ctrl_currval = itm->ctrl_newval;
                 }
             }
         }
@@ -218,42 +222,43 @@ void cls_v4l2cam::ctrls_set()
 
 void cls_v4l2cam::parms_set()
 {
-    p_lst *lst = &params->params_array;
-    p_it it_p;
-    it_v4l2ctrl it_d;
+    int indx_p, indx_d;
+    ctx_params_item *itm_p;
+    ctx_v4l2ctrl_item *itm_d;
 
     if (device_ctrls.size() == 0) {
-        params->update_params = false;
         return;
     }
 
-    for (it_d = device_ctrls.begin(); it_d != device_ctrls.end(); it_d++) {
-        it_d->ctrl_newval = it_d->ctrl_default;
-        for (it_p = lst->begin(); it_p != lst->end(); it_p++) {
-            if ((it_d->ctrl_iddesc == it_p->param_name) ||
-                (it_d->ctrl_name == it_p->param_name)) {
-                switch (it_d->ctrl_type) {
+    for (indx_d = 0;indx_d< device_ctrls.size(); indx_d++) {
+        itm_d = &device_ctrls[indx_d];
+        itm_d->ctrl_newval = itm_d->ctrl_default;
+        for (indx_p=0;indx_p<params->params_cnt;indx_p++) {
+            itm_p = &params->params_array[indx_p];
+            if ((itm_d->ctrl_iddesc == itm_p->param_name) ||
+                (itm_d->ctrl_name == itm_p->param_name)) {
+                switch (itm_d->ctrl_type) {
                 case V4L2_CTRL_TYPE_MENU:
                     /*FALLTHROUGH*/
                 case V4L2_CTRL_TYPE_INTEGER:
-                    if (mtoi(it_p->param_value.c_str()) < it_d->ctrl_minimum) {
+                    if (mtoi(itm_p->param_value.c_str()) < itm_d->ctrl_minimum) {
                         MOTPLS_LOG(WRN, TYPE_VIDEO, NO_ERRNO
                             ,_("%s control option value %s is below minimum.  Skipping...")
-                            , it_d->ctrl_name.c_str()
-                            , it_p->param_value.c_str()
-                            , it_d->ctrl_minimum);
-                    } else if (mtoi(it_p->param_value.c_str()) > it_d->ctrl_maximum) {
+                            , itm_d->ctrl_name.c_str()
+                            , itm_p->param_value.c_str()
+                            , itm_d->ctrl_minimum);
+                    } else if (mtoi(itm_p->param_value.c_str()) > itm_d->ctrl_maximum) {
                         MOTPLS_LOG(WRN, TYPE_VIDEO, NO_ERRNO
                             ,_("%s control option value %s is above maximum.  Skipping...")
-                            , it_d->ctrl_name.c_str()
-                            , it_p->param_value.c_str()
-                            , it_d->ctrl_maximum);
+                            , itm_d->ctrl_name.c_str()
+                            , itm_p->param_value.c_str()
+                            , itm_d->ctrl_maximum);
                     } else {
-                        it_d->ctrl_newval = mtoi(it_p->param_value.c_str());
+                        itm_d->ctrl_newval = mtoi(itm_p->param_value.c_str());
                     }
                     break;
                 case V4L2_CTRL_TYPE_BOOLEAN:
-                    it_d->ctrl_newval = mtob(it_p->param_value.c_str()) ? 1 : 0;
+                    itm_d->ctrl_newval = mtob(itm_p->param_value.c_str()) ? 1 : 0;
                     break;
                 default:
                     MOTPLS_LOG(WRN, TYPE_VIDEO, NO_ERRNO
@@ -268,19 +273,17 @@ void cls_v4l2cam::parms_set()
 /* Set the device to the input number requested by user */
 void cls_v4l2cam::set_input()
 {
-    int spec;
+    int spec, indx;
     struct v4l2_input    input;
-    p_lst *lst = &params->params_array;
-    p_it it;
 
     if (fd_device == -1) {
         return;
     }
 
     spec = -1;
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "input") {
-            spec =  mtoi(it->param_value);
+    for (indx=0;indx<params->params_cnt;indx++) {
+        if (params->params_array[indx].param_name == "input") {
+            spec =  mtoi(params->params_array[indx].param_value);
             break;
         }
     }
@@ -330,20 +333,18 @@ void cls_v4l2cam::set_input()
 /* Set the video standard(norm) for the device to the user requested value*/
 void cls_v4l2cam::set_norm()
 {
-    int spec;
+    int spec, indx;
     struct v4l2_standard standard;
     v4l2_std_id std_id;
-    p_lst *lst = &params->params_array;
-    p_it it;
 
     if (fd_device == -1) {
         return;
     }
 
     spec = 1;
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "norm") {
-            spec =  mtoi(it->param_value);
+    for (indx=0;indx<params->params_cnt;indx++) {
+        if (params->params_array[indx].param_name == "norm") {
+            spec =  mtoi(params->params_array[indx].param_value);
             break;
         }
     }
@@ -398,20 +399,18 @@ void cls_v4l2cam::set_norm()
 /* Set the frequency on the device to the user requested value */
 void cls_v4l2cam::set_frequency()
 {
-    long spec;
+    long spec, indx;
     struct v4l2_tuner     tuner;
     struct v4l2_frequency freq;
-    p_lst *lst = &params->params_array;
-    p_it it;
 
     if (fd_device == -1) {
         return;
     }
 
     spec = 0;
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "frequency") {
-            spec =  mtol(it->param_value);
+    for (indx=0;indx<params->params_cnt;indx++) {
+        if (params->params_array[indx].param_name == "frequency") {
+            spec =  mtol(params->params_array[indx].param_value);
             break;
         }
     }
@@ -455,8 +454,8 @@ int cls_v4l2cam::pixfmt_try(uint pixformat)
     memset(&vidfmt, 0, sizeof(struct v4l2_format));
 
     vidfmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    vidfmt.fmt.pix.width = (uint)width;
-    vidfmt.fmt.pix.height = (uint)height;
+    vidfmt.fmt.pix.width = (uint)cam->cfg->width;
+    vidfmt.fmt.pix.height = (uint)cam->cfg->height;
     vidfmt.fmt.pix.pixelformat = pixformat;
     vidfmt.fmt.pix.field = V4L2_FIELD_ANY;
 
@@ -466,7 +465,7 @@ int cls_v4l2cam::pixfmt_try(uint pixformat)
             ,_("Unable to use palette %c%c%c%c (%dx%d)")
             ,pixformat >> 0, pixformat >> 8
             ,pixformat >> 16, pixformat >> 24
-            ,width, height);
+            ,cam->cfg->width, cam->cfg->height);
         return -1;
     }
 
@@ -474,7 +473,7 @@ int cls_v4l2cam::pixfmt_try(uint pixformat)
         ,_("Testing palette %c%c%c%c (%dx%d)")
         ,pixformat >> 0, pixformat >> 8
         ,pixformat >> 16, pixformat >> 24
-        ,width, height);
+        ,cam->cfg->width, cam->cfg->height);
 
     return 0;
 }
@@ -483,15 +482,15 @@ int cls_v4l2cam::pixfmt_stride()
 {
     int wd, bpl, wps;
 
-    width = (int)vidfmt.fmt.pix.width;
-    height = (int)vidfmt.fmt.pix.height;
+    cam->cfg->width = (int)vidfmt.fmt.pix.width;
+    cam->cfg->height = (int)vidfmt.fmt.pix.height;
 
     bpl = (int)vidfmt.fmt.pix.bytesperline;
-    wd = width;
+    wd = cam->cfg->width;
 
     MOTPLS_LOG(DBG, TYPE_VIDEO, NO_ERRNO
         , _("Checking image size %dx%d with stride %d")
-        , width, height, bpl);
+        , cam->cfg->width, cam->cfg->height, bpl);
 
     if (bpl == 0) {
         MOTPLS_LOG(DBG, TYPE_VIDEO, NO_ERRNO
@@ -525,7 +524,7 @@ int cls_v4l2cam::pixfmt_stride()
     MOTPLS_LOG(WRN, TYPE_VIDEO, NO_ERRNO
         , _("Image width will be padded %d bytes"), ((bpl % wd)/wps));
 
-    width = wd + ((bpl % wd)/wps);
+    cam->cfg->width = wd + ((bpl % wd)/wps);
 
     return 0;
 
@@ -533,19 +532,19 @@ int cls_v4l2cam::pixfmt_stride()
 
 int cls_v4l2cam::pixfmt_adjust()
 {
-    if ((vidfmt.fmt.pix.width != (uint)width) ||
-        (vidfmt.fmt.pix.height != (uint)height)) {
+    if ((vidfmt.fmt.pix.width != (uint)cam->cfg->width) ||
+        (vidfmt.fmt.pix.height != (uint)cam->cfg->height)) {
 
         MOTPLS_LOG(WRN, TYPE_VIDEO, NO_ERRNO
             ,_("Adjusting resolution from %ix%i to %ix%i.")
-            ,width, height
+            ,cam->cfg->width, cam->cfg->height
             ,vidfmt.fmt.pix.width
             ,vidfmt.fmt.pix.height);
 
-        width = (int)vidfmt.fmt.pix.width;
-        height = (int)vidfmt.fmt.pix.height;
+        cam->cfg->width = (int)vidfmt.fmt.pix.width;
+        cam->cfg->height = (int)vidfmt.fmt.pix.height;
 
-        if ((width % 8) || (height % 8)) {
+        if ((cam->cfg->width % 8) || (cam->cfg->height % 8)) {
             MOTPLS_LOG(ERR, TYPE_VIDEO, NO_ERRNO
                 ,_("Adjusted resolution not modulo 8."));
             MOTPLS_LOG(ERR, TYPE_VIDEO, NO_ERRNO
@@ -587,38 +586,35 @@ int cls_v4l2cam::pixfmt_set(uint pixformat)
         ,_("Using palette %c%c%c%c (%dx%d)")
         ,pixformat >> 0 , pixformat >> 8
         ,pixformat >> 16, pixformat >> 24
-        ,width, height);
+        ,cam->cfg->width, cam->cfg->height);
 
     return 0;
 }
 
 void cls_v4l2cam::params_check()
 {
-    int spec;
+    int spec, indx;
 
-    p_lst *lst = &params->params_array;
-    p_it it;
-
-    if (width % 8) {
+    if (cam->cfg->width % 8) {
         MOTPLS_LOG(ERR, TYPE_VIDEO, NO_ERRNO
-            ,_("config image width (%d) is not modulo 8"), width);
-        width = width - (width % 8) + 8;
+            ,_("config image width (%d) is not modulo 8"), cam->cfg->width);
+        cam->cfg->width = cam->cfg->width - (cam->cfg->width % 8) + 8;
         MOTPLS_LOG(WRN, TYPE_VIDEO, NO_ERRNO
-            , _("Adjusting to width (%d)"), width);
+            , _("Adjusting to width (%d)"), cam->cfg->width);
     }
 
-    if (height % 8) {
+    if (cam->cfg->height % 8) {
         MOTPLS_LOG(ERR, TYPE_VIDEO, NO_ERRNO
-            ,_("config image height (%d) is not modulo 8"), height);
-        height = height - (height % 8) + 8;
+            ,_("config image height (%d) is not modulo 8"), cam->cfg->height);
+        cam->cfg->height = cam->cfg->height - (cam->cfg->height % 8) + 8;
         MOTPLS_LOG(WRN, TYPE_VIDEO, NO_ERRNO
-            ,_("Adjusting to height (%d)"), height);
+            ,_("Adjusting to height (%d)"), cam->cfg->height);
     }
 
     spec = 17;
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "palette") {
-            spec =  mtoi(it->param_value);
+    for (indx=0;indx<params->params_cnt;indx++) {
+        if (params->params_array[indx].param_name == "palette") {
+            spec =  mtoi(params->params_array[indx].param_value);
             break;
         }
     }
@@ -669,9 +665,7 @@ int cls_v4l2cam::pixfmt_list()
 /* Find and select the pixel format for camera*/
 void cls_v4l2cam::palette_set()
 {
-    int indxp, retcd;
-    p_lst *lst = &params->params_array;
-    p_it it;
+    int indxp, retcd, indx;
 
     if (fd_device == -1) {
         return;
@@ -680,9 +674,9 @@ void cls_v4l2cam::palette_set()
     params_check();
 
     indxp = 17;
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "palette") {
-            indxp =  mtoi(it->param_value);
+    for (indx=0;indx<params->params_cnt;indx++) {
+        if (params->params_array[indx].param_name == "palette") {
+            indxp =  mtoi(params->params_array[indx].param_value);
             break;
         }
     }
@@ -695,7 +689,7 @@ void cls_v4l2cam::palette_set()
     MOTPLS_LOG(NTC, TYPE_VIDEO, NO_ERRNO
         ,_("Configuration palette index %d (%s) for %dx%d doesn't work.")
         , indxp, palette[(uint)indxp].fourcc.c_str()
-        ,width, height);
+        ,cam->cfg->width, cam->cfg->height);
 
     indxp = pixfmt_list();
     if (indxp < 0) {
@@ -833,14 +827,12 @@ void cls_v4l2cam::set_imgs()
     if (fd_device == -1) {
         return;
     }
-    cam->imgs.width = width;
-    cam->imgs.height = height;
+    cam->imgs.width = cam->cfg->width;
+    cam->imgs.height = cam->cfg->height;
     cam->imgs.motionsize = cam->imgs.width * cam->imgs.height;
     cam->imgs.size_norm = (cam->imgs.motionsize * 3) / 2;
-    cam->conf->width = width;
-    cam->conf->height = height;
 
-    convert = new cls_convert(cam, pixfmt_src, width, height);
+    convert = new cls_convert(cam, pixfmt_src, cam->cfg->width, cam->cfg->height);
 
 }
 
@@ -895,20 +887,12 @@ void cls_v4l2cam::init_vars()
 {
     buffer_count= 0;
     pframe = -1;
-    finish = cam->finish_dev;
     buffers = nullptr;
     convert = nullptr;
 
-    height = cam->conf->height;
-    width = cam->conf->width;
-    fps =cam->conf->framerate;
-    v4l2_device = cam->conf->v4l2_device;
-    v4l2_params = cam->conf->v4l2_params;
-
     params = new ctx_params;
-    params->params_count = 0;
-    params->update_params = true;
-    util_parms_parse(params, "v4l2_params", v4l2_params);
+    params->params_cnt = 0;
+    util_parms_parse(params, "v4l2_params", cam->cfg->v4l2_params);
     util_parms_add_default(params, "input", "-1");
     util_parms_add_default(params, "palette", "17");
     util_parms_add_default(params, "norm", "0");
@@ -922,14 +906,14 @@ void cls_v4l2cam::device_open()
 {
     MOTPLS_LOG(NTC, TYPE_VIDEO, NO_ERRNO
         , _("Opening video device %s")
-        , v4l2_device.c_str());
+        , cam->cfg->v4l2_device.c_str());
 
-    cam->watchdog = 60;
-    fd_device = open(v4l2_device.c_str(), O_RDWR|O_CLOEXEC);
+    cam->watchdog = cam->cfg->watchdog_tmo * 3; /* 3 is arbritrary multiplier to give open function more time*/
+    fd_device = open(cam->cfg->v4l2_device.c_str(), O_RDWR|O_CLOEXEC);
     if (fd_device <= 0) {
         MOTPLS_LOG(ALR, TYPE_VIDEO, SHOW_ERRNO
             , _("Failed to open video device %s")
-            , v4l2_device.c_str());
+            , cam->cfg->v4l2_device.c_str());
         fd_device = -1;
         return;
     }
@@ -1072,7 +1056,7 @@ void cls_v4l2cam::set_fps()
 
     setfps.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     setfps.parm.capture.timeperframe.numerator = 1;
-    setfps.parm.capture.timeperframe.denominator = (uint)fps;
+    setfps.parm.capture.timeperframe.denominator = (uint)cam->cfg->framerate;
 
     MOTPLS_LOG(INF, TYPE_VIDEO, NO_ERRNO
         , _("Trying to set fps to %d")
@@ -1096,7 +1080,7 @@ void cls_v4l2cam::stop_cam()
     int indx;
 
     MOTPLS_LOG(NTC, TYPE_VIDEO, NO_ERRNO
-        ,_("Closing video device %s"), v4l2_device.c_str());
+        ,_("Closing video device %s"), cam->cfg->v4l2_device.c_str());
 
     p_type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
 
@@ -1113,10 +1097,10 @@ void cls_v4l2cam::stop_cam()
     }
 
     if (convert != nullptr) {
-        delete convert;
+        mydelete(convert);
     }
 
-    delete params;
+    mydelete(params);
 }
 
 void cls_v4l2cam::start_cam()
@@ -1146,11 +1130,43 @@ void cls_v4l2cam::start_cam()
 
 #endif /* HAVE_V4L2 */
 
+void cls_v4l2cam::noimage()
+{
+    #ifdef HAVE_V4L2
+        int slp_dur;
+
+        if (reconnect_count < 100) {
+            reconnect_count++;
+        } else {
+            if (reconnect_count >= 500) {
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Camera did not reconnect."));
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Checking for camera every 2 hours."));
+                slp_dur = 7200;
+            } else if (reconnect_count >= 200) {
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Camera did not reconnect."));
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Checking for camera every 10 minutes."));
+                reconnect_count++;
+                slp_dur = 600;
+            } else {
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Camera did not reconnect."));
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Checking for camera every 30 seconds."));
+                reconnect_count++;
+                slp_dur = 30;
+            }
+            cam->watchdog = slp_dur + (cam->cfg->watchdog_tmo * 3);
+            SLEEP(slp_dur,0);
+            stop_cam();
+            start_cam();
+        }
+    #endif
+}
+
 int cls_v4l2cam::next(ctx_image_data *img_data)
 {
     #ifdef HAVE_V4L2
         int retcd;
 
+        cam->watchdog = cam->cfg->watchdog_tmo;
         retcd = capture();
         if (retcd != 0) {
             return CAPTURE_FAILURE;
@@ -1173,10 +1189,11 @@ int cls_v4l2cam::next(ctx_image_data *img_data)
     #endif // HAVE_V4L2
 }
 
-cls_v4l2cam::cls_v4l2cam(ctx_dev *p_cam)
+cls_v4l2cam::cls_v4l2cam(cls_camera *p_cam)
 {
     cam = p_cam;
     #ifdef HAVE_V4L2
+        cam->watchdog = cam->cfg->watchdog_tmo * 3;
         start_cam();
     #else
         cam->device_status = STATUS_CLOSED;

@@ -54,17 +54,26 @@
     #define MOTPLS_LOG(x, y, z, ...) motlog->write_msg(x, y, z, 1, __FUNCTION__, __VA_ARGS__)
     #define MOTPLS_SHT(x, y, z, ...) motlog->write_msg(x, y, z, 0, __VA_ARGS__)
 
+    struct ctx_log_item {
+        uint64_t    log_nbr;
+        std::string log_msg;
+    };
+
     class cls_log {
         public:
-            cls_log(ctx_motapp *p_motapp);
+            cls_log(cls_motapp *p_app);
             ~cls_log();
             int     log_level;
             int     log_fflevel;
             void set_log_file(std::string pname);
             void write_msg(int loglvl, int msg_type, int flgerr, int flgfnc, ...);
+            pthread_mutex_t     mutex_log;
+            void shutdown();
+            void startup();
+            bool restart;
+            std::vector<ctx_log_item> log_vec;
         private:
-            ctx_motapp          *c_motapp;
-            pthread_mutex_t     mtx;
+            cls_motapp          *app;
             int                 log_mode;
             FILE                *log_file_ptr;
             std::string         log_file_name;
@@ -72,11 +81,13 @@
             char                msg_flood[1024];
             char                msg_full[1024];
             int                 flood_cnt;
+
             void set_mode(int mode);
             void write_flood(int loglvl);
             void write_norm(int loglvl, uint prefixlen);
             void add_errmsg(int flgerr, int err_save);
-            void log_stop();
+            void log_history_init();
+            void log_history_add(std::string msg);
 
     };
 

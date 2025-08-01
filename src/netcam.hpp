@@ -72,12 +72,11 @@ struct ctx_filelist_item {
 
 class cls_netcam {
     public:
-        cls_netcam(ctx_dev *p_cam, bool p_is_high);
+        cls_netcam(cls_camera *p_cam, bool p_is_high);
         ~cls_netcam();
-        int next(ctx_image_data *img_data);
 
+        cls_camera *cam;
         bool                      interrupted;      /* Boolean for whether interrupt has been tripped */
-        bool                      finish;           /* Boolean for whether we are finishing the application */
         enum NETCAM_STATUS        status;                /* Status of whether the camera is connecting, closed, etc*/
         struct timespec           ist_tm;    /* The time set before calling the av functions */
         struct timespec           icur_tm;  /* Time during the interrupt to determine duration since start*/
@@ -85,23 +84,27 @@ class cls_netcam {
         std::string               camera_name;      /* The name of the camera as provided in the config file */
         std::string               cameratype;       /* String specifying Normal or High for use in logging */
 
-        bool                      handler_finished; /* Boolean for whether the handler is running or not */
-
         pthread_mutex_t           mutex;            /* mutex used with conditional waits */
         pthread_mutex_t           mutex_transfer;   /* mutex used with transferring stream info for pass-through */
         pthread_mutex_t           mutex_pktarray;   /* mutex used with the packet array */
-        std::thread net_thread;
 
         AVFormatContext          *transfer_format;       /* Format context just for transferring to pass-through */
         ctx_packet_item          *pktarray;              /* Pointer to array of packets for passthru processing */
         int                       pktarray_size;         /* The number of packets in array.  1 based */
-        int                       video_stream_index;    /* Stream index associated with video from camera */
-        int                       audio_stream_index;    /* Stream index associated with video from camera */
+        int                       video_stream_index;       /* Stream index associated with video from camera */
+        int                       audio_stream_index;       /* Stream index associated with audio from camera */
 
+        bool            handler_stop;
+        bool            handler_running;
+        pthread_t       handler_thread;
+        void            handler();
+
+        int next(ctx_image_data *img_data);
+        void noimage();
+        void netcam_start();
+        void netcam_stop();
 
     private:
-        ctx_dev *cam;
-
         AVFormatContext          *format_context;        /* Main format context for the camera */
         AVCodecContext           *codec_context;         /* Codec being sent from the camera */
         AVStream                 *strm;
@@ -115,7 +118,6 @@ class cls_netcam {
         int64_t                   idnbr;                 /* A ID number to track the packet vs image */
         AVDictionary             *opts;                  /* AVOptions when opening the format context */
         int                       swsframe_size;         /* The size of the image after resizing */
-        int                       last_stream_index;     /* Index of the last packet read */
 
         enum AVHWDeviceType       hw_type;
         enum AVPixelFormat        hw_pix_fmt;
@@ -142,12 +144,12 @@ class cls_netcam {
         struct timespec           connection_tm;    /* Time when camera was connected*/
         int64_t                   connection_pts;   /* PTS from the connection */
         int64_t                   last_pts;         /* PTS from the last packet read */
+        int                       last_stream_index;    /* Stream index for last packet */
         bool                      pts_adj;          /* Bool for whether to use pts for timing */
 
         struct timespec           frame_prev_tm;    /* The time set before calling the av functions */
         struct timespec           frame_curr_tm;    /* Time during the interrupt to determine duration since start*/
 
-        ctx_motapp                *motapp;          /* Pointer to parent application context  */
         ctx_params                *params;          /* parameters for the camera */
 
         std::string               threadname;       /* The thread name*/
@@ -155,6 +157,7 @@ class cls_netcam {
         int         cfg_width;
         int         cfg_height;
         int         cfg_framerate;
+        int         cfg_idur;
         std::string cfg_params;
 
         std::vector<ctx_filelist_item>    filelist;
@@ -188,6 +191,7 @@ class cls_netcam {
         int open_codec();
         int open_sws();
         int resize();
+        void pkt_ts();
         int read_image();
         int ntc();
         void set_options();
@@ -196,11 +200,11 @@ class cls_netcam {
         int copy_stream();
         int open_context();
         int connect();
-        void shutdown();
+
         void handler_wait();
         void handler_reconnect();
-        void handler();
-        void start_handler();
+        void handler_startup();
+        void handler_shutdown();
 
 };
 

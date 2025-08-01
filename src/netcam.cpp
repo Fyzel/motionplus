@@ -18,13 +18,19 @@
 */
 
 #include "motionplus.hpp"
+#include "util.hpp"
+#include "camera.hpp"
 #include "conf.hpp"
 #include "logger.hpp"
-#include "util.hpp"
 #include "rotate.hpp"
 #include "netcam.hpp"
 #include "movie.hpp"
 
+static void *netcam_handler(void *arg)
+{
+    ((cls_netcam *)arg)->handler();
+    return nullptr;
+}
 
 enum AVPixelFormat netcam_getfmt_vaapi(AVCodecContext *avctx, const enum AVPixelFormat *pix_fmts)
 {
@@ -71,7 +77,7 @@ int netcam_interrupt(void *ctx)
 {
     cls_netcam *netcam = (cls_netcam *)ctx;
 
-    if (netcam->finish) {
+    if (netcam->handler_stop) {
         netcam->interrupted = true;
         return true;
     }
@@ -82,9 +88,11 @@ int netcam_interrupt(void *ctx)
         clock_gettime(CLOCK_MONOTONIC, &netcam->icur_tm);
         if ((netcam->icur_tm.tv_sec -
              netcam->ist_tm.tv_sec ) > netcam->idur){
-            MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
-                ,_("%s:Camera reading (%s) timed out")
-                , netcam->cameratype.c_str(), netcam->camera_name.c_str());
+            if (netcam->cam->finish == false) {
+                MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
+                    ,_("%s:Camera reading (%s) timed out")
+                    , netcam->cameratype.c_str(), netcam->camera_name.c_str());
+            }
             netcam->interrupted = true;
             return true;
         } else{
@@ -98,9 +106,11 @@ int netcam_interrupt(void *ctx)
         */
         clock_gettime(CLOCK_MONOTONIC, &netcam->icur_tm);
         if ((netcam->icur_tm.tv_sec - netcam->ist_tm.tv_sec ) > netcam->idur){
-            MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
-                ,_("%s:Camera (%s) timed out")
-                , netcam->cameratype.c_str(), netcam->camera_name.c_str());
+            if (netcam->cam->finish == false) {
+                MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
+                    ,_("%s:Camera (%s) timed out")
+                    , netcam->cameratype.c_str(), netcam->camera_name.c_str());
+            }
             netcam->interrupted = true;
             return true;
         } else{
@@ -116,12 +126,6 @@ bool netcam_filelist_cmp(const ctx_filelist_item &a, const ctx_filelist_item &b)
 {
     return a.filenm < b.filenm;
 }
-
-
-
-
-
-
 
 void cls_netcam::filelist_load()
 {
@@ -342,8 +346,8 @@ void cls_netcam::free_pkt()
 int cls_netcam::check_pixfmt()
 {
     int retcd = -1;
-    if (((enum AVPixelFormat)frame->format == MY_PIX_FMT_YUV420P) ||
-        ((enum AVPixelFormat)frame->format == MY_PIX_FMT_YUVJ420P)) {
+    if (((enum AVPixelFormat)frame->format == AV_PIX_FMT_YUV420P) ||
+        ((enum AVPixelFormat)frame->format == AV_PIX_FMT_YUVJ420P)) {
         retcd = 0;
     }
     return retcd;
@@ -514,7 +518,7 @@ int cls_netcam::decode_sw()
     char errstr[128];
 
     retcd = avcodec_receive_frame(codec_context, frame);
-    if ((interrupted) || (finish) || (retcd < 0)) {
+    if ((interrupted) || (handler_stop) || (retcd < 0)) {
         if (retcd == AVERROR(EAGAIN)) {
             retcd = 0;
         } else if (retcd == AVERROR_INVALIDDATA) {
@@ -555,7 +559,7 @@ int cls_netcam::decode_vaapi()
     }
 
     retcd = avcodec_receive_frame(codec_context, hw_frame);
-    if ((interrupted) || (finish) || (retcd < 0)) {
+    if ((interrupted) || (handler_stop) || (retcd < 0)) {
         if (retcd == AVERROR(EAGAIN)) {
             retcd = 0;
         } else if (retcd == AVERROR_INVALIDDATA) {
@@ -598,7 +602,7 @@ int cls_netcam::decode_cuda()
     hw_frame = av_frame_alloc();
 
     retcd = avcodec_receive_frame(codec_context, hw_frame);
-    if ((interrupted) || (finish) || (retcd < 0) ){
+    if ((interrupted) || (handler_stop) || (retcd < 0) ){
         if (retcd == AVERROR(EAGAIN)){
             retcd = 0;
         } else if (retcd == AVERROR_INVALIDDATA) {
@@ -643,7 +647,7 @@ int cls_netcam::decode_drm()
     hw_frame = av_frame_alloc();
 
     retcd = avcodec_receive_frame(codec_context, hw_frame);
-    if ((interrupted) || (finish) || (retcd < 0) ){
+    if ((interrupted) || (handler_stop) || (retcd < 0) ){
         if (retcd == AVERROR(EAGAIN)){
             retcd = 0;
         } else if (retcd == AVERROR_INVALIDDATA) {
@@ -689,14 +693,14 @@ int cls_netcam::decode_video()
     * We should consider adding a maximum count of these errors and reset every time
     * we get a good image.
     */
-    if (finish) {
+    if (handler_stop) {
         return 0;
     }
 
     retcd = avcodec_send_packet(codec_context, packet_recv);
-    if ((interrupted) || (finish)) {
+    if ((interrupted) || (handler_stop)) {
         MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
-            ,_("%s:Interrupted or finish on send")
+            ,_("%s:Interrupted or handler_stop on send")
             ,cameratype.c_str());
         return -1;
     }
@@ -736,7 +740,7 @@ int cls_netcam::decode_packet()
     int frame_size;
     int retcd;
 
-    if (finish) {
+    if (handler_stop) {
         return -1;
     }
 
@@ -808,8 +812,7 @@ void cls_netcam::hwdecoders()
 void cls_netcam::decoder_error(int retcd, const char* fnc_nm)
 {
     char errstr[128];
-    p_lst *lst = &params->params_array;
-    p_it it;
+    int indx;
 
     if (interrupted) {
         MOTPLS_LOG(ERR, TYPE_NETCAM, NO_ERRNO
@@ -835,9 +838,9 @@ void cls_netcam::decoder_error(int retcd, const char* fnc_nm)
             ,_("%s:Ignoring and removing the user requested decoder %s")
             ,cameratype.c_str(), decoder_nm.c_str());
 
-        for (it = lst->begin(); it != lst->end(); it++) {
-            if (it->param_name == "decoder") {
-                it->param_value = "NULL";
+        for (indx=0;indx<params->params_cnt;indx++) {
+            if (params->params_array[indx].param_name == "decoder") {
+                params->params_array[indx].param_value = "NULL";
                 break;
             }
         }
@@ -1085,7 +1088,7 @@ int cls_netcam::init_swdecoder()
     }
 
     codec_context->error_concealment = FF_EC_GUESS_MVS | FF_EC_DEBLOCK;
-    codec_context->err_recognition = AV_EF_EXPLODE;
+    codec_context->err_recognition = AV_EF_IGNORE_ERR;
 
     return 0;
 }
@@ -1094,7 +1097,7 @@ int cls_netcam::open_codec()
 {
     int retcd;
 
-    if (finish) {
+    if (handler_stop) {
         return -1;
     }
 
@@ -1151,7 +1154,7 @@ int cls_netcam::open_codec()
 
 int cls_netcam::open_sws()
 {
-    if (finish) {
+    if (handler_stop) {
         return -1;
     }
 
@@ -1195,7 +1198,7 @@ int cls_netcam::open_sws()
         ,(enum AVPixelFormat)frame->format
         ,imgsize.width
         ,imgsize.height
-        ,MY_PIX_FMT_YUV420P
+        ,AV_PIX_FMT_YUV420P
         ,SWS_BICUBIC,nullptr,nullptr,nullptr);
     if (swsctx == nullptr) {
         if (status == NETCAM_NOTCONNECTED) {
@@ -1208,7 +1211,7 @@ int cls_netcam::open_sws()
     }
 
     swsframe_size = av_image_get_buffer_size(
-        MY_PIX_FMT_YUV420P, imgsize.width, imgsize.height, 1);
+        AV_PIX_FMT_YUV420P, imgsize.width, imgsize.height, 1);
     if (swsframe_size <= 0) {
         if (status == NETCAM_NOTCONNECTED) {
             MOTPLS_LOG(ERR, TYPE_NETCAM, NO_ERRNO
@@ -1232,7 +1235,7 @@ int cls_netcam::resize()
     char     errstr[128];
     uint8_t *buffer_out;
 
-    if (finish) {
+    if (handler_stop) {
         return -1;
     }
 
@@ -1263,7 +1266,7 @@ int cls_netcam::resize()
     retcd = av_image_fill_arrays(
         swsframe_out->data
         , swsframe_out->linesize
-        , buffer_out, MY_PIX_FMT_YUV420P
+        , buffer_out, AV_PIX_FMT_YUV420P
         , imgsize.width, imgsize.height, 1);
     if (retcd < 0) {
         if (status == NETCAM_NOTCONNECTED) {
@@ -1300,7 +1303,7 @@ int cls_netcam::resize()
         , swsframe_size
         , (const uint8_t * const*)swsframe_out
         , swsframe_out->linesize
-        , MY_PIX_FMT_YUV420P
+        , AV_PIX_FMT_YUV420P
         , imgsize.width, imgsize.height, 1);
     if (retcd < 0) {
         if (status == NETCAM_NOTCONNECTED) {
@@ -1319,6 +1322,50 @@ int cls_netcam::resize()
     return 0;
 }
 
+void cls_netcam::pkt_ts()
+{
+    int64_t usec_ltncy;
+    AVRational tbase;
+    struct timespec tmp_tm;
+
+    if (connection_pts == -1) {
+        if (packet_recv->pts == AV_NOPTS_VALUE) {
+            connection_pts = 0;
+        } else {
+            connection_pts = packet_recv->pts;
+        }
+        clock_gettime(CLOCK_MONOTONIC, &connection_tm);
+    }
+
+    if (packet_recv->pts == AV_NOPTS_VALUE) {
+        clock_gettime(CLOCK_MONOTONIC, &tmp_tm);
+
+        tbase = format_context->streams[packet_recv->stream_index]->time_base;
+        if (tbase.num == 0) {
+            tbase.num = 1;
+        }
+        usec_ltncy = (((tmp_tm.tv_sec - connection_tm.tv_sec) * 1000000) +
+                ((tmp_tm.tv_nsec - connection_tm.tv_nsec) / 1000));
+        if (usec_ltncy < 0) {
+            MOTPLS_LOG(ERR, TYPE_NETCAM, NO_ERRNO
+                ,_("%s:Latency calculation error ")
+                , cameratype.c_str());
+            usec_ltncy = 0;
+        }
+
+        packet_recv->pts = connection_pts
+            + av_rescale(usec_ltncy, tbase.den/tbase.num, 1000000);
+
+    }
+
+    if (packet_recv->dts == AV_NOPTS_VALUE) {
+        packet_recv->dts = packet_recv->pts;
+    }
+
+    last_pts = packet_recv->pts;
+
+}
+
 int cls_netcam::read_image()
 {
     int  size_decoded, retcd, errcnt, nodata;
@@ -1326,15 +1373,14 @@ int cls_netcam::read_image()
     char errstr[128];
     netcam_buff *xchg;
 
-    if (finish) {
+    if (handler_stop) {
         return -1;
     }
 
     packet_recv = mypacket_alloc(packet_recv);
 
     interrupted=false;
-    clock_gettime(CLOCK_MONOTONIC, &ist_tm);
-    idur = 10;
+    idur = cfg_idur;
 
     status = NETCAM_READINGIMAGE;
     img_recv->used = 0;
@@ -1344,6 +1390,7 @@ int cls_netcam::read_image()
     nodata = 0;
 
     while ((!haveimage) && (!interrupted)) {
+        clock_gettime(CLOCK_MONOTONIC, &ist_tm);
         retcd = av_read_frame(format_context, packet_recv);
         if (retcd < 0 ) {
             errcnt++;
@@ -1397,9 +1444,11 @@ int cls_netcam::read_image()
             }
         }
     }
+    clock_gettime(CLOCK_MONOTONIC, &ist_tm);
     clock_gettime(CLOCK_MONOTONIC, &img_recv->image_time);
     last_stream_index = packet_recv->stream_index;
-    last_pts = packet_recv->pts;
+
+    pkt_ts();
 
     if (!first_image) {
         status = NETCAM_CONNECTED;
@@ -1433,6 +1482,7 @@ int cls_netcam::read_image()
         }
     pthread_mutex_unlock(&mutex);
 
+    clock_gettime(CLOCK_MONOTONIC, &ist_tm);
     free_pkt();
 
     if (format_context->streams[video_stream_index]->avg_frame_rate.den > 0) {
@@ -1467,7 +1517,7 @@ int cls_netcam::read_image()
 
 int cls_netcam::ntc()
 {
-    if ((finish) || (!first_image)) {
+    if ((handler_stop) || (!first_image)) {
         return 0;
     }
 
@@ -1501,23 +1551,18 @@ int cls_netcam::ntc()
 void cls_netcam::set_options()
 {
     std::string tmp;
-    p_lst   *lst = &params->params_array;
-    p_it    it;
+    int indx;
+    ctx_params_item *itm;
 
     if ((service == "rtsp") ||
         (service == "rtsps") ||
         (service == "rtmp")) {
-        MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO,_("%s:Setting rtsp/rtmp")
-            ,cameratype.c_str());
         util_parms_add_default(params,"rtsp_transport","tcp");
-        //util_parms_add_default(params,"allowed_media_types", "video");
+        util_parms_add_default(params,"input_format","");
 
     } else if ((service == "http") ||
                (service == "https")) {
-        MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
-            ,_("%s:Setting input_format mjpeg")
-            ,cameratype.c_str());
-        format_context->iformat = av_find_input_format("mjpeg");
+        util_parms_add_default(params,"input_format","mjpeg");
         util_parms_add_default(params,"reconnect_on_network_error","1");
         util_parms_add_default(params,"reconnect_at_eof","1");
         util_parms_add_default(params,"reconnect","1");
@@ -1525,10 +1570,7 @@ void cls_netcam::set_options()
         util_parms_add_default(params,"reconnect_streamed","1");
 
     } else if (service == "v4l2") {
-        MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
-            ,_("%s:Setting input_format video4linux2")
-            ,cameratype.c_str());
-        format_context->iformat = av_find_input_format("video4linux2");
+        util_parms_add_default(params,"input_format","video4linux2");
 
         tmp = std::to_string(cfg_framerate);
         util_parms_add_default(params,"framerate", tmp);
@@ -1537,29 +1579,35 @@ void cls_netcam::set_options()
             std::to_string(cfg_height);
         util_parms_add_default(params,"video_size", tmp);
 
-        idur = 55;
-
     } else if (service == "file") {
-        MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
-            ,_("%s:Setting up movie file")
-            ,cameratype.c_str());
+        util_parms_add_default(params,"input_format","");
 
     } else {
-        MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO,_("%s:Setting up %s")
-            , cameratype.c_str()
-            , service.c_str());
+        util_parms_add_default(params,"input_format","");
     }
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if ((it->param_name != "decoder") &&
-            (it->param_name != "capture_rate")) {
+    for (indx=0;indx<params->params_cnt;indx++) {
+        itm = &params->params_array[indx];
+        if ((itm->param_name != "decoder") &&
+            (itm->param_name != "capture_rate") &&
+            (itm->param_name != "interrupt") &&
+            (itm->param_name != "input_format")) {
             av_dict_set(&opts
-                , it->param_name.c_str(), it->param_value.c_str(), 0);
+                , itm->param_name.c_str(), itm->param_value.c_str(), 0);
             if (status == NETCAM_NOTCONNECTED) {
                 MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO,_("%s:%s = %s")
                     ,cameratype.c_str()
-                    ,it->param_name.c_str(),it->param_value.c_str());
+                    ,itm->param_name.c_str(),itm->param_value.c_str());
             }
+        } else if ((itm->param_name == "input_format") &&
+            (itm->param_value != "")) {
+            format_context->iformat = av_find_input_format(itm->param_value.c_str());
+            if (status == NETCAM_NOTCONNECTED) {
+                MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO,_("%s:%s = %s")
+                    ,cameratype.c_str()
+                    ,itm->param_name.c_str(),itm->param_value.c_str());
+            }
+
         }
     }
 }
@@ -1571,13 +1619,13 @@ void cls_netcam::set_path ()
     path = "";
 
     if (high_resolution) {
-        url_parse(&url, cam->conf->netcam_high_url);
+        url_parse(&url, cam->cfg->netcam_high_url);
     } else {
-        url_parse(&url, cam->conf->netcam_url);
+        url_parse(&url, cam->cfg->netcam_url);
     }
 
-    if (cam->conf->netcam_userpass != "") {
-        url.userpass = cam->conf->netcam_userpass;
+    if (cam->cfg->netcam_userpass != "") {
+        url.userpass = cam->cfg->netcam_userpass;
     }
 
     if  (url.service == "v4l2") {
@@ -1607,24 +1655,15 @@ void cls_netcam::set_path ()
 
 void cls_netcam::set_parms ()
 {
-    p_it    it;
+    int indx;
 
-    finish = false;
-    motapp = cam->motapp;
     params = new ctx_params;
 
-    pthread_mutex_init(&mutex, nullptr);
-    pthread_mutex_init(&mutex_pktarray, nullptr);
-    pthread_mutex_init(&mutex_transfer, nullptr);
-
-    pthread_mutex_lock(&motapp->global_lock);
-        threadnbr = ++motapp->threads_running;
-    pthread_mutex_unlock(&motapp->global_lock);
-
     context_null();
-    cfg_width = cam->conf->width;
-    cfg_height = cam->conf->height;
-    cfg_framerate = cam->conf->framerate;
+    threadnbr = cam->cfg->device_id;
+    cfg_width = cam->cfg->width;
+    cfg_height = cam->cfg->height;
+    cfg_framerate = cam->cfg->framerate;
 
     cam->imgs.width = cfg_width;
     cam->imgs.height = cfg_height;
@@ -1639,20 +1678,16 @@ void cls_netcam::set_parms ()
         imgsize.width = 0;
         imgsize.height = 0;
         cameratype = _("High");
-        cfg_params = cam->conf->netcam_high_params;
-        params->update_params = true;
-        util_parms_parse(params
-            ,"netcam_high_params", cfg_params);
+        cfg_params = cam->cfg->netcam_high_params;
+        util_parms_parse(params,"netcam_high_params", cfg_params);
     } else {
         imgsize.width = cfg_width;
         imgsize.height = cfg_height;
         cameratype = _("Norm");
-        cfg_params = cam->conf->netcam_params;
-        params->update_params = true;
-        util_parms_parse(params
-            ,"netcam_params", cfg_params);
+        cfg_params = cam->cfg->netcam_params;
+        util_parms_parse(params,"netcam_params", cfg_params);
     }
-    camera_name = cam->conf->device_name;
+    camera_name = cam->cfg->device_name;
 
     MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
         , _("%s:Setting up camera(%s).")
@@ -1668,9 +1703,7 @@ void cls_netcam::set_parms ()
     pktarray_index = -1;
     pktarray = nullptr;
     packet_recv = nullptr;
-    handler_finished = true;
     first_image = true;
-    reconnect_count = 0;
     src_fps =  -1; /* Default to neg so we know it has not been set */
     pts_adj = false;
     capture_rate = -1;
@@ -1684,29 +1717,32 @@ void cls_netcam::set_parms ()
     swsframe_size = 0;
     hw_type = AV_HWDEVICE_TYPE_NONE;
     hw_pix_fmt = AV_PIX_FMT_NONE;
-    connection_pts = 0;
+    connection_pts = -1;
     last_pts = 0;
     filenbr = 0;
     filelist.clear();
     filedir = "";
+    cfg_idur = 3;
 
-    for (it = params->params_array.begin();
-        it != params->params_array.end(); it++) {
-        if (it->param_name == "decoder") {
-            decoder_nm = it->param_value;
+    for (indx=0;indx<params->params_cnt;indx++) {
+        if (params->params_array[indx].param_name == "decoder") {
+            decoder_nm = params->params_array[indx].param_value;
         }
-        if (it->param_name == "capture_rate") {
-            if (it->param_value == "pts") {
+        if (params->params_array[indx].param_name == "capture_rate") {
+            if (params->params_array[indx].param_value == "pts") {
                 pts_adj = true;
             } else {
-                capture_rate = mtoi(it->param_value);
+                capture_rate = mtoi(params->params_array[indx].param_value);
             }
+        }
+        if (params->params_array[indx].param_name == "interrupt") {
+            cfg_idur = mtoi(params->params_array[indx].param_value);
         }
     }
 
     /* If this is the norm and we have a highres, then disable passthru on the norm */
     if ((high_resolution == false) &&
-        (cam->conf->netcam_high_url != "")) {
+        (cam->cfg->netcam_high_url != "")) {
         passthrough = false;
     } else {
         passthrough = cam->movie_passthrough;
@@ -1720,7 +1756,6 @@ void cls_netcam::set_parms ()
     clock_gettime(CLOCK_MONOTONIC, &ist_tm);
     clock_gettime(CLOCK_MONOTONIC, &icur_tm);
 
-    idur = 5;
     interrupted = false;
 
     set_path();
@@ -1765,7 +1800,7 @@ int cls_netcam::open_context()
     int  retcd;
     char errstr[128];
 
-    if (finish) {
+    if (handler_stop) {
         return -1;
     }
 
@@ -1784,24 +1819,33 @@ int cls_netcam::open_context()
 
     clock_gettime(CLOCK_MONOTONIC, &ist_tm);
 
-    idur = 20;
+    idur = cfg_idur * 3; /*3 is arbritrary multiplier to give connect more time than other steps*/
 
     set_options();
 
+    MOTPLS_LOG(DBG, TYPE_NETCAM, NO_ERRNO, _("Opening camera"));
     retcd = avformat_open_input(&format_context
         , path.c_str(), nullptr, &opts);
-    if ((retcd < 0) || (interrupted) || (finish) ) {
+    if ((retcd < 0) || (interrupted) || (handler_stop) ) {
         if (status == NETCAM_NOTCONNECTED) {
-            av_strerror(retcd, errstr, sizeof(errstr));
-            MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
-                ,_("%s:Unable to open camera(%s):%s")
-                , cameratype.c_str()
-                , camera_name.c_str(), errstr);
+            if (retcd < 0) {
+                av_strerror(retcd, errstr, sizeof(errstr));
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
+                    ,_("%s:Unable to open camera(%s):%s")
+                    , cameratype.c_str()
+                    , camera_name.c_str(), errstr);
+            } else if (interrupted) {
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
+                    ,_("%s:Unable to open camera(%s):timeout")
+                    , cameratype.c_str()
+                    , camera_name.c_str());
+            }
         }
         av_dict_free(&opts);
         context_close();
         return -1;
     }
+    clock_gettime(CLOCK_MONOTONIC, &ist_tm);
     av_dict_free(&opts);
     MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
         ,_("%s:Opened camera(%s)"), cameratype.c_str()
@@ -1810,17 +1854,24 @@ int cls_netcam::open_context()
 
     /* fill out stream information */
     retcd = avformat_find_stream_info(format_context, nullptr);
-    if ((retcd < 0) || (interrupted) || (finish) ) {
+    if ((retcd < 0) || (interrupted) || (handler_stop) ) {
         if (status == NETCAM_NOTCONNECTED) {
-            av_strerror(retcd, errstr, sizeof(errstr));
-            MOTPLS_LOG(ERR, TYPE_NETCAM, NO_ERRNO
-                ,_("%s:Unable to find stream info:%s")
-                ,cameratype.c_str(), errstr);
+            if (retcd < 0) {
+                av_strerror(retcd, errstr, sizeof(errstr));
+                MOTPLS_LOG(ERR, TYPE_NETCAM, NO_ERRNO
+                    ,_("%s:Unable to find stream info:%s")
+                    ,cameratype.c_str(), errstr);
+            } else if (interrupted) {
+                MOTPLS_LOG(ERR, TYPE_NETCAM, NO_ERRNO
+                    ,_("%s:Unable to find stream info:%s")
+                    ,cameratype.c_str());
+            }
         }
         context_close();
         return -1;
     }
 
+    clock_gettime(CLOCK_MONOTONIC, &ist_tm);
     /* there is no way to set the avcodec thread names, but they inherit
      * our thread name - so temporarily change our thread name to the
      * desired name */
@@ -1829,14 +1880,13 @@ int cls_netcam::open_context()
     mythreadname_set("av", threadnbr, camera_name.c_str());
         retcd = open_codec();
     mythreadname_set(nullptr, 0, threadname.c_str());
-    if ((retcd < 0) || (interrupted) || (finish) ) {
+    if ((retcd < 0) || (interrupted) || (handler_stop) ) {
+        av_strerror(retcd, errstr, sizeof(errstr));
         if (status == NETCAM_NOTCONNECTED) {
-            av_strerror(retcd, errstr, sizeof(errstr));
             MOTPLS_LOG(ERR, TYPE_NETCAM, NO_ERRNO
                 ,_("%s:Unable to open codec context:%s")
                 ,cameratype.c_str(), errstr);
         } else {
-            av_strerror(retcd, errstr, sizeof(errstr));
             MOTPLS_LOG(ERR, TYPE_NETCAM, NO_ERRNO
                 ,_("%s:Connected and unable to open codec context:%s")
                 ,cameratype.c_str(), errstr);
@@ -1859,6 +1909,7 @@ int cls_netcam::open_context()
         imgsize.height = codec_context->height;
     }
 
+    clock_gettime(CLOCK_MONOTONIC, &ist_tm);
     frame = av_frame_alloc();
     if (frame == nullptr) {
         if (status == NETCAM_NOTCONNECTED) {
@@ -1882,6 +1933,7 @@ int cls_netcam::open_context()
         }
     }
 
+    clock_gettime(CLOCK_MONOTONIC, &ist_tm);
     /* Validate that the previous steps opened the camera */
     retcd = read_image();
     if ((retcd < 0) || (interrupted)) {
@@ -1894,13 +1946,12 @@ int cls_netcam::open_context()
         return -1;
     }
 
-    connection_pts = AV_NOPTS_VALUE;
-
     return 0;
 }
 
 int cls_netcam::connect()
 {
+
     if (open_context() < 0) {
         return -1;
     }
@@ -1988,18 +2039,11 @@ void cls_netcam::handler_wait()
 
     /* Adjust to clock and pts timer */
     if (pts_adj == true) {
-        if (connection_pts == AV_NOPTS_VALUE) {
-            connection_pts = last_pts;
-            clock_gettime(CLOCK_MONOTONIC, &connection_tm);
-            return;
-        }
-        if (last_pts != AV_NOPTS_VALUE) {
-            usec_ltncy +=
-                + (av_rescale(last_pts, 1000000, tbase.den/tbase.num)
-                  - av_rescale(connection_pts, 1000000, tbase.den/tbase.num))
-                -(((tmp_tm.tv_sec - connection_tm.tv_sec) * 1000000) +
-                  ((tmp_tm.tv_nsec - connection_tm.tv_nsec) / 1000));
-        }
+        usec_ltncy +=
+            + (av_rescale(last_pts, 1000000, tbase.den/tbase.num)
+            - av_rescale(connection_pts, 1000000, tbase.den/tbase.num))
+            -(((tmp_tm.tv_sec - connection_tm.tv_sec) * 1000000) +
+                ((tmp_tm.tv_nsec - connection_tm.tv_nsec) / 1000));
     }
 
     if ((usec_ltncy > 0) && (usec_ltncy < 1000000L)) {
@@ -2009,7 +2053,7 @@ void cls_netcam::handler_wait()
 
 void cls_netcam::handler_reconnect()
 {
-    int retcd;
+    int retcd, slp_dur;
 
     if (service == "file") {
         filelist_load();
@@ -2028,35 +2072,47 @@ void cls_netcam::handler_reconnect()
         cam->event_stop = true;
     }
 
-    /*
-    * The retry count of 100 is arbritrary.
-    * We want to try many times quickly to not lose too much information
-    * before we go into the long wait phase
-    */
     retcd = connect();
     if (retcd < 0) {
         if (reconnect_count < 100) {
             reconnect_count++;
-        } else if ((reconnect_count >= 100) && (reconnect_count <= 199)) {
-            MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
-                ,_("%s:Camera did not reconnect.")
-                , cameratype.c_str());
-            MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
-                ,_("%s:Checking for camera every 10 seconds.")
-                ,cameratype.c_str());
-            reconnect_count++;
-            SLEEP(10,0);
-        } else if (reconnect_count >= 200) {
-            MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
-                ,_("%s:Camera did not reconnect.")
-                , cameratype.c_str());
-            MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
-                ,_("%s:Checking for camera every 10 minutes.")
-                ,cameratype.c_str());
-            SLEEP(600,0);
         } else {
-            reconnect_count++;
-            SLEEP(600,0);
+            if (reconnect_count >= 500) {
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
+                    ,_("%s:Camera did not reconnect.")
+                    , cameratype.c_str());
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
+                    ,_("%s:Checking for camera every 2 hours.")
+                    ,cameratype.c_str());
+                slp_dur = 7200;
+            } else if (reconnect_count >= 200) {
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
+                    ,_("%s:Camera did not reconnect.")
+                    , cameratype.c_str());
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
+                    ,_("%s:Checking for camera every 10 minutes.")
+                    ,cameratype.c_str());
+                reconnect_count++;
+                slp_dur = 600;
+            } else {
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
+                    ,_("%s:Camera did not reconnect.")
+                    , cameratype.c_str());
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
+                    ,_("%s:Checking for camera every 10 seconds.")
+                    ,cameratype.c_str());
+                reconnect_count++;
+                slp_dur = 10;
+            }
+            cam->watchdog = slp_dur + (cam->cfg->watchdog_tmo * 3);
+
+            while ((cam->handler_stop == false) && (slp_dur > 0)) {
+                SLEEP(1, 0);
+                slp_dur--;
+            }
+
+            cam->watchdog = (cam->cfg->watchdog_tmo * 3);
+
         }
     } else {
         reconnect_count = 0;
@@ -2065,25 +2121,26 @@ void cls_netcam::handler_reconnect()
 
 void cls_netcam::handler()
 {
-    handler_finished = false;
+    handler_running = true;
 
     mythreadname_set("nc", threadnbr, camera_name.c_str());
-
-    pthread_setspecific(tls_key_threadnr, (void *)((unsigned long)threadnbr));
 
     MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
         ,_("%s:Camera handler started")
         ,cameratype.c_str());
 
-    while (finish == false) {
-        if (format_context == nullptr) {      /* We must have disconnected.  Try to reconnect */
+    while (handler_stop == false) {
+        if (format_context == nullptr) {
+            /* We have disconnected.  Try to reconnect */
             clock_gettime(CLOCK_MONOTONIC, &frame_prev_tm);
             handler_reconnect();
             continue;
-        } else {            /* We think we are connected...*/
+        } else {
+            /* We think we are connected...*/
             clock_gettime(CLOCK_MONOTONIC, &frame_prev_tm);
             if (read_image() < 0) {
-                if (!finish) {   /* Nope.  We are not or got bad image.  Reconnect*/
+                /* We are not connected or got bad image.*/
+                if (handler_stop == false) {
                     handler_reconnect();
                 }
                 continue;
@@ -2095,27 +2152,31 @@ void cls_netcam::handler()
     }
 
     MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
-        ,_("%s:Loop finished."),cameratype.c_str());
-
-    /* Our thread is finished - decrement app's thread count. */
-    pthread_mutex_lock(&motapp->global_lock);
-        motapp->threads_running--;
-    pthread_mutex_unlock(&motapp->global_lock);
-
-    MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
-        ,_("%s:Exiting"),cameratype.c_str());
-    handler_finished = true;
+        ,_("%s:Camera handler stopped"),cameratype.c_str());
+    handler_running = false;
+    pthread_exit(nullptr);
 
 }
 
-void cls_netcam::start_handler()
+void cls_netcam::handler_startup()
 {
-    int wait_counter;
+    int wait_counter, retcd;
+    pthread_attr_t thread_attr;
 
-    handler_finished = true;
-
-    net_thread = std::thread(&cls_netcam::handler, this);
-    net_thread.detach();
+    if (handler_running == false) {
+        handler_running = true;
+        handler_stop = false;
+        pthread_attr_init(&thread_attr);
+        pthread_attr_setdetachstate(&thread_attr, PTHREAD_CREATE_DETACHED);
+        retcd = pthread_create(&handler_thread, &thread_attr, &netcam_handler, this);
+        if (retcd != 0) {
+            MOTPLS_LOG(WRN, TYPE_ALL, NO_ERRNO,_("Unable to start camera thread."));
+            handler_running = false;
+            handler_stop = true;
+            return;
+        }
+        pthread_attr_destroy(&thread_attr);
+    }
 
     /* Now give a few tries to check that an image has been captured.
      * This ensures that by the time the setup routine exits, the
@@ -2128,7 +2189,6 @@ void cls_netcam::start_handler()
                 wait_counter = -1;
             }
         pthread_mutex_unlock(&mutex);
-
         if (wait_counter > 0 ) {
             MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
                 ,_("%s:Waiting for first image from the handler.")
@@ -2140,60 +2200,171 @@ void cls_netcam::start_handler()
 
 }
 
-void cls_netcam::shutdown()
+void cls_netcam::handler_shutdown()
 {
-    int wait_counter;
+    int waitcnt;
 
-    MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
-        ,_("%s:Shutting down network camera.")
-        ,cameratype.c_str());
-
-    finish = true;
     idur = 0;
-    wait_counter = 0;
-    while ((handler_finished == false) && (wait_counter < 10)) {
-        SLEEP(1,0);
-        wait_counter++;
-    }
-    if (handler_finished == false) {
-        MOTPLS_LOG(ERR, TYPE_NETCAM, NO_ERRNO
-            ,_("%s:No response from handler thread.")
+    handler_stop = true;
+
+    if (handler_running == true) {
+        MOTPLS_LOG(INF, TYPE_NETCAM, NO_ERRNO
+            ,_("%s:Shutting down network camera.")
             ,cameratype.c_str());
-        pthread_kill(net_thread.native_handle(), SIGVTALRM);
-        pthread_mutex_lock(&motapp->global_lock);
-            motapp->threads_running--;
-        pthread_mutex_unlock(&motapp->global_lock);
+        waitcnt = 0;
+        while ((handler_running == true) && (waitcnt < cam->cfg->watchdog_tmo)){
+            SLEEP(1,0)
+            waitcnt++;
+        }
+        if (waitcnt == cam->cfg->watchdog_tmo) {
+            MOTPLS_LOG(ERR, TYPE_ALL, NO_ERRNO
+                , _("Normal shutdown of camera failed"));
+            if (cam->cfg->watchdog_kill > 0) {
+                MOTPLS_LOG(ERR, TYPE_ALL, NO_ERRNO
+                    ,_("Waiting additional %d seconds (watchdog_kill).")
+                    ,cam->cfg->watchdog_kill);
+                waitcnt = 0;
+                while ((handler_running == true) && (waitcnt < cam->cfg->watchdog_kill)){
+                    SLEEP(1,0)
+                    waitcnt++;
+                }
+                if (waitcnt == cam->cfg->watchdog_kill) {
+                    MOTPLS_LOG(ERR, TYPE_ALL, NO_ERRNO
+                        , _("No response to shutdown.  Killing it."));
+                    MOTPLS_LOG(ERR, TYPE_ALL, NO_ERRNO
+                        , _("Memory leaks will occur."));
+                    pthread_kill(handler_thread, SIGVTALRM);
+                }
+            } else {
+                MOTPLS_LOG(ERR, TYPE_ALL, NO_ERRNO
+                    , _("watchdog_kill set to terminate application."));
+                exit(1);
+            }
+        }
+        handler_running = false;
     }
 
     context_close();
 
     if (img_latest != nullptr) {
-        free(img_latest->ptr);
-        free(img_latest);
+        myfree(img_latest->ptr);
+        myfree(img_latest);
         img_latest = nullptr;
     }
 
     if (img_recv != nullptr) {
-        free(img_recv->ptr);
-        free(img_recv);
+        myfree(img_recv->ptr);
+        myfree(img_recv);
         img_recv   = nullptr;
     }
 
-    pthread_mutex_destroy(&mutex);
-    pthread_mutex_destroy(&mutex_pktarray);
-    pthread_mutex_destroy(&mutex_transfer);
-
-    if (params != nullptr) {
-        delete params;
-        params = nullptr;
-    }
+    mydelete(params);
 
     cam->device_status = STATUS_CLOSED;
-
+    status = NETCAM_NOTCONNECTED;
     MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
-        ,_("%s: Shut down complete.")
+        ,_("%s:Shut down complete.")
         ,cameratype.c_str());
 
+}
+
+void cls_netcam::netcam_start()
+{
+    int retcd;
+
+    if (cam->handler_stop == true) {
+        return;
+    }
+
+    handler_running = false;
+    handler_stop = false;
+
+    if (high_resolution == false) {
+        MOTPLS_LOG(NTC, TYPE_VIDEO, NO_ERRNO,_("Norm: Opening Netcam"));
+    } else {
+        MOTPLS_LOG(NTC, TYPE_VIDEO, NO_ERRNO,_("High: Opening Netcam"));
+    }
+    cam->watchdog = cam->cfg->watchdog_tmo * 3; /* 3 is arbitrary multiplier to give startup more time*/
+    set_parms();
+    if (service == "file") {
+        retcd = connect();
+        while ((retcd != 0) &&
+            (filenbr < (int)filelist.size())) {
+            filelist_load();
+            retcd = connect();
+        }
+        if (retcd != 0) {
+            handler_shutdown();
+            return;
+        }
+    } else {
+        if (connect() != 0) {
+            handler_shutdown();
+            return;
+        }
+    }
+    cam->watchdog = cam->cfg->watchdog_tmo * 3; /* 3 is arbitrary multiplier to give startup more time*/
+    if (read_image() != 0) {
+        MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
+            ,_("Failed trying to read first image"));
+        handler_shutdown();
+        return;
+    }
+    cam->watchdog = cam->cfg->watchdog_tmo * 3; /* 3 is arbitrary multiplier to give startup more time*/
+    /* When running dual, there seems to be contamination across norm/high with codec functions. */
+    context_close();       /* Close in this thread to open it again within handler thread */
+    status = NETCAM_RECONNECTING;      /* Set as reconnecting to avoid excess messages when starting */
+    first_image = false;             /* Set flag that we are not processing our first image */
+
+    if (high_resolution) {
+        cam->imgs.width_high = imgsize.width;
+        cam->imgs.height_high = imgsize.height;
+    }
+    cam->watchdog = cam->cfg->watchdog_tmo * 3; /* 3 is arbitrary multiplier to give startup more time*/
+    handler_startup();
+
+    cam->device_status = STATUS_OPENED;
+
+}
+
+void cls_netcam::netcam_stop()
+{
+    handler_shutdown();
+}
+
+void cls_netcam::noimage()
+{
+    int slp_dur;
+
+    if (handler_running == false ) {
+        if (reconnect_count >= 500) {
+            MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Camera did not reconnect."));
+            MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Checking for camera every 2 hours."));
+            slp_dur = 7200;
+        } else if (reconnect_count >= 200) {
+            MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Camera did not reconnect."));
+            MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Checking for camera every 10 minutes."));
+            reconnect_count++;
+            slp_dur = 600;
+        } else {
+            MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Camera did not reconnect."));
+            MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Checking for camera every 30 seconds."));
+            reconnect_count++;
+            slp_dur = 30;
+        }
+        netcam_stop();
+
+        cam->watchdog = slp_dur + (cam->cfg->watchdog_tmo * 3);
+
+        while ((cam->handler_stop == false) && (slp_dur > 0)) {
+            SLEEP(1, 0);
+            slp_dur--;
+        }
+
+        cam->watchdog = (cam->cfg->watchdog_tmo * 3);
+
+        netcam_start();
+    }
 }
 
 int cls_netcam::next(ctx_image_data *img_data)
@@ -2223,62 +2394,26 @@ int cls_netcam::next(ctx_image_data *img_data)
     return CAPTURE_SUCCESS;
 }
 
-cls_netcam::cls_netcam(ctx_dev *p_cam, bool p_is_high)
+cls_netcam::cls_netcam(cls_camera *p_cam, bool p_is_high)
 {
-    int retcd;
-
     cam = p_cam;
     high_resolution = p_is_high;
+    reconnect_count = 0;
+    cameratype = "";
 
-    if (high_resolution == false) {
-        MOTPLS_LOG(NTC, TYPE_VIDEO, NO_ERRNO,_("Norm: Opening Netcam"));
-    } else {
-        MOTPLS_LOG(NTC, TYPE_VIDEO, NO_ERRNO,_("High: Opening Netcam"));
-    }
-
-    set_parms();
-    if (service == "file") {
-        retcd = connect();
-        while ((retcd != 0) &&
-            (filenbr < (int)filelist.size())) {
-            filelist_load();
-            retcd = connect();
-        }
-        if (retcd != 0) {
-            shutdown();
-            return;
-        }
-    } else {
-        if (connect() != 0) {
-            shutdown();
-            return;
-        }
-    }
-    if (read_image() != 0) {
-        MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO
-            ,_("Failed trying to read first image"));
-        status = NETCAM_NOTCONNECTED;
-        shutdown();
-        return;
-    }
-    /* When running dual, there seems to be contamination across norm/high with codec functions. */
-    context_close();       /* Close in this thread to open it again within handler thread */
-    status = NETCAM_RECONNECTING;      /* Set as reconnecting to avoid excess messages when starting */
-    first_image = false;             /* Set flag that we are not processing our first image */
-
-    if (high_resolution) {
-        cam->imgs.width_high = imgsize.width;
-        cam->imgs.height_high = imgsize.height;
-    }
-
-    start_handler();
-
-    cam->device_status = STATUS_OPENED;
+    pthread_mutex_init(&mutex, nullptr);
+    pthread_mutex_init(&mutex_pktarray, nullptr);
+    pthread_mutex_init(&mutex_transfer, nullptr);
 
 }
 
 cls_netcam::~cls_netcam()
 {
-    shutdown();
+    handler_shutdown();
+
+    pthread_mutex_destroy(&mutex);
+    pthread_mutex_destroy(&mutex_pktarray);
+    pthread_mutex_destroy(&mutex_transfer);
+
 }
 

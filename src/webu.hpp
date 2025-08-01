@@ -58,6 +58,14 @@
         WEBUI_RESP_TEXT     = 2
     };
 
+    struct ctx_webu_clients {
+        std::string                 clientip;
+        bool                        authenticated;
+        int                         conn_nbr;
+        struct timespec             conn_time;
+        int                         userid_fail_nbr;
+    };
+
     struct ctx_key {
         char                        *key_nm;        /* Name of the key item */
         char                        *key_val;       /* Value of the key item */
@@ -79,22 +87,24 @@
 
     class cls_webu {
         public:
-            cls_webu(ctx_motapp *p_motapp);
+            cls_webu(cls_motapp *p_app);
             ~cls_webu();
-            bool                        wb_finish;
+            bool                        finish;
             ctx_params                  *wb_headers;
             ctx_params                  *wb_actions;
             char                        wb_digest_rand[12];
             struct MHD_Daemon           *wb_daemon;
             struct MHD_Daemon           *wb_daemon2;
             std::list<ctx_webu_clients> wb_clients;
+            std::string                 info_tls;
             int                         cnct_cnt;
+            bool                        restart;
+            void startup();
+            void shutdown();
 
         private:
-            ctx_mhdstart *mhdst;
-            ctx_motapp *c_motapp;
-            void webu_start();
-            void webu_stop();
+            ctx_mhdstart    *mhdst;
+            cls_motapp      *app;
             void init_actions();
             void start_daemon_port1();
             void start_daemon_port2();

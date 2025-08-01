@@ -17,11 +17,11 @@
 */
 
 #include "motionplus.hpp"
+#include "util.hpp"
+#include "camera.hpp"
 #include "conf.hpp"
 #include "logger.hpp"
-#include "util.hpp"
 #include "webu.hpp"
-#include "webu_common.hpp"
 #include "webu_ans.hpp"
 #include "webu_html.hpp"
 
@@ -217,7 +217,27 @@ void cls_webu_html::style_config()
         "      color: black;\n"
         "      background-color: transparent;\n"
         "      text-decoration: none;\n"
-        "    }\n";
+        "    }\n"
+
+        "   .cls_log {\n"
+        "     background-color: transparent;\n"
+        "     color: white;\n"
+        "     text-align: center;\n"
+        "     margin-top: 0rem;\n"
+        "     margin-bottom: 0rem;\n"
+        "     font-weight: normal;\n"
+        "     font-size: 0.90rem;\n"
+        "   }\n"
+
+        "   .cls_log textarea {\n"
+        "     overflow-y: scroll;\n"
+        "     background-color: lightgrey;\n"
+        "     padding: 0rem;\n"
+        "     height: 10rem;\n"
+        "     width: 50rem;\n"
+        "     text-align: left;\n"
+        "   }\n";
+
 
 }
 
@@ -310,7 +330,7 @@ void cls_webu_html::navbar()
         "  <div id=\"divnav_main\" class=\"sidenav\">\n"
         "    <a class='closebtn' onclick='nav_close()'>X</a>\n"
         "    <div id=\"divnav_version\">\n"
-        "      <a>MotionPlus 0.0.1</a>\n"
+        "      <!-- Filled in by script -->\n"
         "    </div>\n"
         "    <button onclick='display_cameras()' "
             " id='cam_btn' class='dropbtn'>Cameras</button>\n"
@@ -358,7 +378,11 @@ void cls_webu_html::divmain()
         "    <div id='div_movies' class='cls_movies'>\n"
         "      <!-- Filled in by script -->\n"
         "    </div>\n\n"
+        "    <div id='div_log' class='cls_log' style='display:none' >\n"
+        "      <textarea id='txta_log' ></textarea>\n"
+        "    </div>\n\n"
         "  </div>\n\n";
+
 }
 
 /* Create the javascript function send_config */
@@ -386,8 +410,13 @@ void cls_webu_html::script_send_config()
         "      var formData = new FormData();\n"
         "      var request = new XMLHttpRequest();\n"
         "      var xmlhttp = new XMLHttpRequest();\n"
-        "      var camid = document.getElementsByName('camdrop')[0].value;\n"
-        "      var pCfg = pData['configuration']['cam'+camid];\n\n"
+        "      var camid = document.getElementsByName('camdrop')[0].value;\n\n"
+
+        "      if (camid == 0) {\n"
+        "        var pCfg = pData['configuration']['default'];\n"
+        "      } else {\n"
+        "        var pCfg = pData['configuration']['cam'+camid];\n"
+        "      }\n\n"
 
         "      xmlhttp.onreadystatechange = function() {\n"
         "        if (this.readyState == 4 && this.status == 200) {\n"
@@ -520,6 +549,14 @@ void cls_webu_html::script_dropchange_cam()
         "        }\n"
         "      }\n\n"
 
+        "      if (gIndxCam == -1) {\n"
+        "        document.getElementById('cfgpic').src =\n"
+        "          pHostFull+\"/0/mjpg/stream\";\n"
+        "      } else {\n"
+        "        document.getElementById('cfgpic').src =\n"
+        "          pData['cameras'][gIndxCam]['url'] + \"mjpg/stream\" ;\n"
+        "      }\n\n"
+
         "    }\n\n";
 }
 
@@ -620,24 +657,25 @@ void cls_webu_html::script_assign_cams()
 /* Create the javascript function assign_actions */
 void cls_webu_html::script_assign_actions()
 {
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
+    int indx;
+    ctx_params_item *itm;
 
     webua->resp_page +=
         "    function assign_actions() {\n"
         "      var html_actions = \"\\n\";\n"
         "      html_actions += \"  \";\n";
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if ((it->param_name == "snapshot") &&
-            (it->param_value == "on")) {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        itm = &webu->wb_actions->params_array[indx];
+        if ((itm->param_name == "snapshot") &&
+            (itm->param_value == "on")) {
             webua->resp_page +=
                 "      html_actions += \"<a onclick=\\\"send_action(\";\n"
                 "      html_actions += \"'snapshot');\\\">\";\n"
                 "      html_actions += \"Snapshot</a>\\n\";\n\n"
                 ;
-        } else if ((it->param_name == "event") &&
-            (it->param_value == "on")) {
+        } else if ((itm->param_name == "event") &&
+            (itm->param_value == "on")) {
             webua->resp_page +=
             "      html_actions += \"<a onclick=\\\"send_action(\";\n"
             "      html_actions += \"'eventstart');\\\">\";\n"
@@ -647,54 +685,58 @@ void cls_webu_html::script_assign_actions()
             "      html_actions += \"'eventend');\\\">\";\n"
             "      html_actions += \"End Event</a>\\n\";\n\n"
             ;
-        } else if ((it->param_name == "pause") &&
-            (it->param_value == "on")) {
+        } else if ((itm->param_name == "pause") &&
+            (itm->param_value == "on")) {
             webua->resp_page +=
                 "      html_actions += \"<a onclick=\\\"send_action(\";\n"
-                "      html_actions += \"'pause');\\\">\";\n"
-                "      html_actions += \"Pause</a>\\n\";\n\n"
+                "      html_actions += \"'pause_on');\\\">\";\n"
+                "      html_actions += \"Pause On</a>\\n\";\n\n"
 
                 "      html_actions += \"<a onclick=\\\"send_action(\";\n"
-                "      html_actions += \"'unpause');\\\">\";\n"
-                "      html_actions += \"Unpause</a>\\n\";\n\n"
+                "      html_actions += \"'pause_off');\\\">\";\n"
+                "      html_actions += \"Pause Off</a>\\n\";\n\n"
+
+                "      html_actions += \"<a onclick=\\\"send_action(\";\n"
+                "      html_actions += \"'pause_schedule');\\\">\";\n"
+                "      html_actions += \"Pause Schedule</a>\\n\";\n\n"
                 ;
-        } else if ((it->param_name == "camera_add") &&
-            (it->param_value == "on")) {
+        } else if ((itm->param_name == "camera_add") &&
+            (itm->param_value == "on")) {
             webua->resp_page +=
                 "      html_actions += \"<a onclick=\\\"send_reload(\";\n"
                 "      html_actions += \"'camera_add');\\\">\";\n"
                 "      html_actions += \"Add Camera</a>\\n\";\n\n"
                 ;
-        } else if ((it->param_name == "camera_delete") &&
-            (it->param_value == "on")) {
+        } else if ((itm->param_name == "camera_delete") &&
+            (itm->param_value == "on")) {
             webua->resp_page +=
                 "      html_actions += \"<a onclick=\\\"send_reload(\";\n"
                 "      html_actions += \"'camera_delete');\\\">\";\n"
                 "      html_actions += \"Delete Camera</a>\\n\";\n\n"
                 ;
-        } else if ((it->param_name == "config_write") &&
-            (it->param_value == "on")) {
+        } else if ((itm->param_name == "config_write") &&
+            (itm->param_value == "on")) {
             webua->resp_page +=
                 "      html_actions += \"<a onclick=\\\"send_action(\";\n"
                 "      html_actions += \"'config_write');\\\">\";\n"
                 "      html_actions += \"Save Config</a>\\n\";\n\n"
                 ;
-        } else if ((it->param_name == "stop") &&
-            (it->param_value == "on")) {
+        } else if ((itm->param_name == "stop") &&
+            (itm->param_value == "on")) {
             webua->resp_page +=
                 "      html_actions += \"<a onclick=\\\"send_action(\";\n"
                 "      html_actions += \"'stop');\\\">\";\n"
                 "      html_actions += \"Stop</a>\\n\";\n\n"
                 ;
-        } else if ((it->param_name == "restart") &&
-            (it->param_value == "on")) {
+        } else if ((itm->param_name == "restart") &&
+            (itm->param_value == "on")) {
             webua->resp_page +=
                 "      html_actions += \"<a onclick=\\\"send_action(\";\n"
                 "      html_actions += \"'restart');\\\">\";\n"
                 "      html_actions += \"Start/Restart</a>\\n\";\n\n"
                 ;
-        } else if ((it->param_name == "action_user") &&
-            (it->param_value == "on")) {
+        } else if ((itm->param_name == "action_user") &&
+            (itm->param_value == "on")) {
             webua->resp_page +=
                 "      html_actions += \"<a onclick=\\\"send_action(\";\n"
                 "      html_actions += \"'action_user');\\\">\";\n"
@@ -702,6 +744,10 @@ void cls_webu_html::script_assign_actions()
                 ;
         }
     }
+
+    webua->resp_page +=
+        "      html_actions += \"<a onclick=\\\"log_showhide();\\\">\";\n"
+        "      html_actions += \"Show/hide log</a>\\n\";\n\n";
 
     webua->resp_page +=
         "      document.getElementById(\"divnav_actions\").innerHTML = html_actions;\n\n"
@@ -814,10 +860,13 @@ void cls_webu_html::script_assign_config_cat()
         "      html_cfg += \"<div id='div_\";\n"
         "      html_cfg += pCat[jcat][\"name\"];\n"
         "      html_cfg += \"' style='display:none' class='cls_config'>\\n\";\n"
-        "      html_cfg += \"<h3>\";\n"
+
+        "      html_cfg += \"<table style='float: left'>\";\n"
+        "      html_cfg += \"<tr><th colspan='2'>\";\n"
         "      html_cfg += pCat[jcat][\"display\"];\n"
-        "      html_cfg += \" Parameters</h3>\\n\";\n"
-        "      html_cfg += \"<table><tr> <td><label for 'camdrop'>camera</label></td>\\n\";\n"
+        "      html_cfg += \" Parameters</th></tr>\\n\";\n"
+
+        "      html_cfg += \"<tr><td><label for 'camdrop'>camera</label></td>\\n\";\n"
         "      html_cfg += \"<td class='cls_camdrop'>\";\n"
         "      html_cfg += \"<select class='cls_drop' \";\n"
         "      html_cfg += \"onchange='dropchange_cam.call(this)' \";\n"
@@ -853,6 +902,13 @@ void cls_webu_html::script_assign_config()
         "        html_cfg += assign_config_cat(jcat);\n"
         "      }\n\n"
 
+        "      html_cfg += \"<br><br><br>\";\n"
+        "      html_cfg += \"<a><img id='cfgpic'\";\n"
+        "      html_cfg += \"' src=\" + pHostFull + \"/0/mjpg/stream\";\n"
+        "      html_cfg += \" border=0 width=45%></a>\\n\";\n"
+        "      html_cfg += \"<div style='clear: both'></div>\\n;\"\n\n"
+
+
         "      document.getElementById(\"div_config\").innerHTML = html_cfg;\n\n"
 
         "    }\n\n";
@@ -873,7 +929,8 @@ void cls_webu_html::script_initform()
         "          pData = JSON.parse(this.responseText);\n"
         "          gIndxCam  = -1;\n"
         "          gGetImgs  = 1;\n"
-        "          gIndxScan = -1;\n\n"
+        "          gIndxScan = -1;\n"
+        "          gLogNbr = 0;\n\n"
 
         "          assign_config();\n"
         "          assign_version();\n"
@@ -1005,6 +1062,33 @@ void cls_webu_html::script_camera_buttons_ptz()
         "    }\n\n";
 }
 
+void cls_webu_html::script_image_picall()
+{
+    webua->resp_page +=
+        "    function image_picall() {\n\n"
+        "      document.getElementById('picall').addEventListener('click',function(event){\n"
+        "        bounds=this.getBoundingClientRect();\n"
+        "        var locx,locy,locw, loch,pctx,pcty;\n"
+        "        var indx, camcnt, caminfo;\n"
+        "        locx = Math.floor(event.pageX - bounds.left - window.scrollX);\n"
+        "        locy = Math.floor(event.pageY - bounds.top - window.scrollY);\n"
+        "        locw = Math.floor(bounds.width);\n"
+        "        loch = Math.floor(bounds.height);\n"
+        "        pctx = ((locx*100)/locw);\n"
+        "        pcty = ((locy*100)/loch);\n"
+        "        camcnt = pData['cameras']['count'];\n"
+        "        for (indx=0; indx<camcnt; indx++) {\n"
+        "          if ((pctx >= pData['cameras'][indx]['all_xpct_st']) &&\n"
+        "              (pctx <= pData['cameras'][indx]['all_xpct_en']) &&\n"
+        "              (pcty >= pData['cameras'][indx]['all_ypct_st']) &&\n"
+        "              (pcty <= pData['cameras'][indx]['all_ypct_en'])) {\n"
+        "              cams_one_click(indx);\n"
+        "          }\n"
+        "        }\n"
+        "      });\n"
+        "    }\n\n";
+}
+
 /* Create the image_pantilt javascript function */
 void cls_webu_html::script_image_pantilt()
 {
@@ -1053,6 +1137,7 @@ void cls_webu_html::script_cams_reset()
         "          document.getElementById('pic'+indx).src = ''; \n"
         "        }\n"
         "      }\n"
+        "      document.getElementById('cfgpic').src = ''; \n"
         "    } \n\n";
 }
 
@@ -1148,7 +1233,7 @@ void cls_webu_html::script_cams_all_click()
         "          } \n"
         "        }\n"
         "      } else { \n"
-        "        html_preview += \"<a><img id='pic\" + indx + \"' src=\"\n"
+        "        html_preview += \"<a><img id='picall' src=\"\n"
         "        html_preview += pHostFull;\n"
         "        html_preview += \"/0/mjpg/stream\" ;\n"
         "        html_preview += \" border=0 width=95\";\n"
@@ -1159,8 +1244,12 @@ void cls_webu_html::script_cams_all_click()
         "      cams_reset();\n"
         "      document.getElementById('div_cam').style.display='block';\n"
         "      document.getElementById('div_cam').innerHTML = html_preview;\n"
-        "      cams_all_timer = setInterval(cams_all_fnc, 1000);\n\n"
-        "  }\n\n";
+        "      if (chk == 0) {\n"
+        "        cams_all_timer = setInterval(cams_all_fnc, 1000);\n"
+        "      } else {\n"
+        "        image_picall();\n"
+        "      }\n\n"
+        "    }\n\n";
 }
 
 /* Create the movies_page javascript function */
@@ -1358,13 +1447,77 @@ void cls_webu_html::script_cams_scan_fnc()
         "    };\n\n";
 }
 
+void cls_webu_html::script_log_display()
+{
+    webua->resp_page +=
+        "    function log_display() {\n"
+        "      var itm, msg, nbr, indx, txtalog;\n"
+        "      txtalog = document.getElementById('txta_log').value;\n"
+        "      for (indx = 0; indx < 1000; indx++) {\n"
+        "        itm = pLog[indx];\n"
+        "        if (typeof(itm) != 'undefined') {\n"
+        "          msg = pLog[indx]['logmsg'];\n"
+        "          if (typeof(msg) != 'undefined') {\n"
+        "            gLogNbr = pLog[indx]['lognbr'];\n"
+        "            if (txtalog.length > 2000) {\n"
+        "              txtalog = txtalog.substring(txtalog.length - 2000);\n"
+        "              txtalog = txtalog.substring(txtalog.search('\\n'));\n"
+        "            }\n"
+        "            txtalog += '\\n' + msg;\n"
+        "          }\n"
+        "        }\n"
+        "      }\n"
+        "      document.getElementById('txta_log').enabled = true;\n"
+        "      document.getElementById('txta_log').value = txtalog;\n"
+        "      document.getElementById('txta_log').scrollTop =\n"
+        "        document.getElementById('txta_log').scrollHeight;\n"
+        "      document.getElementById('txta_log').enabled = false;\n"
+        "    }\n\n";
+
+}
+
+void cls_webu_html::script_log_get()
+{
+    webua->resp_page +=
+        "    function log_get() {\n"
+        "      var xmlhttp = new XMLHttpRequest();\n"
+        "      xmlhttp.onreadystatechange = function() {\n"
+        "        if (this.readyState == 4 && this.status == 200) {\n"
+        "          pLog = JSON.parse(this.responseText);\n"
+        "          log_display();\n"
+        "        }\n"
+        "      };\n"
+        "      xmlhttp.open('GET', pHostFull+'/0/log/'+ gLogNbr);\n"
+        "      xmlhttp.send();\n"
+        "    }\n\n";
+
+}
+
+void cls_webu_html::script_log_showhide()
+{
+    webua->resp_page +=
+        "    function log_showhide() {\n"
+        "      if (document.getElementById('div_log').style.display == 'none') {\n"
+        "        document.getElementById('div_log').style.display='block';\n"
+        "        document.getElementById('txta_log').value = '';\n"
+        "        log_timer = setInterval(log_get, 2000);\n"
+        "      } else {\n"
+        "        document.getElementById('div_log').style.display='none';\n"
+        "        document.getElementById('txta_log').value = '';\n"
+        "        clearInterval(log_timer);\n"
+        "      }\n"
+        "    }\n\n";
+
+}
+
 /* Call all the functions to create the java scripts of page*/
 void cls_webu_html::script()
 {
     webua->resp_page += "  <script>\n"
         "    var pData, pMovies, pHostFull;\n"
-        "    var gIndxScan, gIndxCam, gGetImgs;\n"
+        "    var gIndxScan, gIndxCam, gGetImgs, gLogNbr;\n"
         "    var pic_url = Array(4);\n"
+        "    var log_timer;\n"
         "    var cams_scan_timer, cams_all_timer, cams_one_timer;\n\n";
 
     script_nav();
@@ -1394,6 +1547,7 @@ void cls_webu_html::script()
     script_display_actions();
 
     script_camera_buttons_ptz();
+    script_image_picall();
     script_image_pantilt();
 
     script_cams_reset();
@@ -1408,6 +1562,10 @@ void cls_webu_html::script()
 
     script_movies_page();
     script_movies_click();
+
+    script_log_display();
+    script_log_get();
+    script_log_showhide();
 
     webua->resp_page += "  </script>\n\n";
 }
@@ -1441,11 +1599,11 @@ void cls_webu_html::user_page()
     FILE *fp = NULL;
 
     webua->resp_page = "";
-    fp = myfopen(app->conf->webcontrol_html.c_str(), "re");
+    fp = myfopen(app->cfg->webcontrol_html.c_str(), "re");
     if (fp == NULL) {
         MOTPLS_LOG(ERR, TYPE_STREAM, NO_ERRNO
             , _("Invalid user html file: %s")
-            , app->conf->webcontrol_html.c_str());
+            , app->cfg->webcontrol_html.c_str());
     } else {
         while (fgets(response, PATH_MAX-1, fp)) {
             webua->resp_page += response;
@@ -1457,7 +1615,7 @@ void cls_webu_html::user_page()
 void cls_webu_html::main()
 {
     pthread_mutex_lock(&app->mutex_post);
-        if (app->conf->webcontrol_interface == "user") {
+        if (app->cfg->webcontrol_interface == "user") {
             user_page();
         } else {
             default_page();

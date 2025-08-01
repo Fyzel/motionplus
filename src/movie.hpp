@@ -20,9 +20,16 @@
 #ifndef _INCLUDE_MOVIE_HPP_
 #define _INCLUDE_MOVIE_HPP_
 
+enum TIMELAPSE_TYPE {
+    TIMELAPSE_NONE,         /* No timelapse, regular processing */
+    TIMELAPSE_APPEND,       /* Use append version of timelapse */
+    TIMELAPSE_NEW           /* Use create new file version of timelapse */
+};
+
+
 class cls_movie {
     public:
-        cls_movie(ctx_dev *p_cam, std::string pmovie_type);
+        cls_movie(cls_camera *p_cam, std::string pmovie_type);
         ~cls_movie();
         void start();
         void stop();
@@ -33,12 +40,12 @@ class cls_movie {
         struct timespec     cb_cr_ts;    /* Time during the interrupt to determine duration since start*/
         int                 cb_dur;      /* Seconds permitted before triggering a interrupt */
         std::string         full_nm;
-        std::string         movie_nm;
-        std::string         movie_dir;
+        std::string         file_nm;
+        std::string         file_dir;
         bool                is_running;
 
     private:
-        ctx_dev *cam;
+        cls_camera *cam;
 
         void free_pkt();
         void free_nal();
@@ -62,7 +69,6 @@ class cls_movie {
         int movie_open();
         void init_container();
         void init_vars();
-        void init_conf();
 
         void passthru_reset();
         int passthru_pktpts();
@@ -113,22 +119,6 @@ class cls_movie {
         std::string         container;
         std::string         preferred_codec;
         std::string         movie_type;
-
-        std::string         conf_container;
-        std::string         conf_target_dir;
-        std::string         conf_movie_filename;
-        std::string         conf_timelapse_filename;
-        std::string         conf_timelapse_container;
-        int                 conf_movie_quality;
-        int                 conf_movie_bps;
-        int                 conf_timelapse_fps;
-        bool                conf_movie_output;
-        bool                conf_movie_output_motion;
-        bool                conf_movie_extpipe_use;
-        std::string         conf_movie_extpipe;
-        std::string         conf_movie_retain;
-        std::string         conf_on_movie_start;
-        std::string         conf_on_movie_end;
 
 };
 

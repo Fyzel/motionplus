@@ -24,7 +24,7 @@
             ~cls_webu_html();
             void main();
         private:
-            ctx_motapp      *app;
+            cls_motapp      *app;
             cls_webu        *webu;
             cls_webu_ans    *webua;
 
@@ -57,6 +57,7 @@
             void script_display_movies();
             void script_display_actions();
             void script_camera_buttons_ptz();
+            void script_image_picall();
             void script_image_pantilt();
             void script_cams_reset();
             void script_cams_one_click();
@@ -67,6 +68,9 @@
             void script_cams_one_fnc();
             void script_cams_all_fnc();
             void script_cams_scan_fnc();
+            void script_log_display();
+            void script_log_get();
+            void script_log_showhide();
             void script();
             void body();
             void default_page();

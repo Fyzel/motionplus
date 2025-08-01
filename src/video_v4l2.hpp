@@ -45,28 +45,17 @@ struct ctx_v4l2ctrl_item {
 };
 
 typedef std::vector<ctx_v4l2ctrl_item> vec_v4l2ctrl;
-typedef vec_v4l2ctrl::iterator it_v4l2ctrl;
 typedef std::vector<ctx_palette_item> vec_palette;
-typedef vec_palette::iterator it_palette;
-
 
 class cls_v4l2cam {
     public:
-        cls_v4l2cam(ctx_dev *p_cam);
+        cls_v4l2cam(cls_camera *p_cam);
         ~cls_v4l2cam();
-
         int next(ctx_image_data *img_data);
-
+        void noimage();
     private:
-        ctx_dev *cam;
+        cls_camera *cam;
         cls_convert *convert;
-
-        /* Isolated variables from user config*/
-        int         width;
-        int         height;
-        int         fps;
-        std::string v4l2_device;
-        std::string v4l2_params;
 
         int     fd_device;
         int     pixfmt_src;
@@ -79,8 +68,8 @@ class cls_v4l2cam {
         video_buff      *buffers;
         vec_palette     palette;
 
-        int                     pframe;
-        volatile bool           finish;
+        int     pframe;
+        int     reconnect_count;
 
         #ifdef HAVE_V4L2
             struct v4l2_capability      vidcap;

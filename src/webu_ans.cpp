@@ -17,13 +17,14 @@
 */
 
 #include "motionplus.hpp"
+#include "util.hpp"
+#include "camera.hpp"
+#include "allcam.hpp"
 #include "conf.hpp"
 #include "logger.hpp"
-#include "util.hpp"
 #include "webu.hpp"
 #include "webu_ans.hpp"
 #include "webu_html.hpp"
-#include "webu_common.hpp"
 #include "webu_stream.hpp"
 #include "webu_mpegts.hpp"
 #include "webu_json.hpp"
@@ -31,6 +32,68 @@
 #include "webu_file.hpp"
 #include "video_v4l2.hpp"
 
+static mhdrslt webua_connection_values (void *cls
+    , enum MHD_ValueKind kind, const char *src_key, const char *src_val)
+{
+    (void) kind;
+    std::string parm_val;
+    cls_webu_ans *webua =(cls_webu_ans *) cls;
+
+    if (mystreq(src_key,"Accept-Encoding")) {
+        parm_val = src_val;
+        if (parm_val.find("gzip") != std::string::npos) {
+            webua->gzip_encode = true;
+        }
+    }
+
+  return MHD_YES;
+}
+
+int cls_webu_ans::check_tls()
+{
+    struct stat file_attrib;
+    char        file_time[50];
+    std::string file_chk;
+
+    if (webu->info_tls == "") {
+        return 0;
+    }
+
+    file_chk = "";
+    if (app->cfg->webcontrol_cert != "") {
+        memset(&file_attrib, 0, sizeof(struct stat));
+        if (stat(app->cfg->webcontrol_cert.c_str(), &file_attrib) == 0) {
+            strftime(file_time, 50, "%Y%m%d-%H%M%S-"
+                , localtime(&file_attrib.st_mtime));
+            file_chk.append(file_time);
+            file_chk.append(std::to_string(file_attrib.st_size));
+        } else {
+            file_chk += "FileError";
+        }
+    }
+
+    if (app->cfg->webcontrol_key != "") {
+        memset(&file_attrib, 0, sizeof(struct stat));
+        if (stat(app->cfg->webcontrol_key.c_str(), &file_attrib) == 0) {
+            strftime(file_time, 50, "%Y%m%d-%H%M%S-"
+                , localtime(&file_attrib.st_mtime));
+            file_chk.append(file_time);
+            file_chk.append(std::to_string(file_attrib.st_size));
+        } else {
+            file_chk += "FileError";
+        }
+    }
+
+    if (file_chk != webu->info_tls) {
+        MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO
+            , _("Webcontrol files have changed.  Restarting webcontrol"));
+        webu->restart = true;
+        return -1;
+    }
+
+    return 0;
+
+}
 
 /* Extract the camid and cmds from the url */
 int cls_webu_ans::parseurl()
@@ -56,7 +119,7 @@ int cls_webu_ans::parseurl()
 
     MOTPLS_LOG(DBG, TYPE_STREAM, NO_ERRNO, _("Decoded url: %s"),url.c_str());
 
-    baselen = app->conf->webcontrol_base_path.length();
+    baselen = app->cfg->webcontrol_base_path.length();
 
     if (url.length() < baselen) {
         return -1;
@@ -67,7 +130,7 @@ int cls_webu_ans::parseurl()
     }
 
     if (url.substr(0, baselen) !=
-        app->conf->webcontrol_base_path) {
+        app->cfg->webcontrol_base_path) {
         return -1;
     }
 
@@ -158,7 +221,7 @@ void cls_webu_ans::parms_edit()
     }
 
     for (indx=0; indx<app->cam_cnt; indx++) {
-        if (app->cam_list[indx]->device_id == device_id) {
+        if (app->cam_list[indx]->cfg->device_id == device_id) {
             camindx = indx;
             cam = app->cam_list[indx];
         }
@@ -183,7 +246,7 @@ void cls_webu_ans::clientip_get()
     int is_ipv6;
 
     is_ipv6 = false;
-    if (app->conf->webcontrol_ipv6) {
+    if (app->cfg->webcontrol_ipv6) {
         is_ipv6 = true;
     }
 
@@ -219,11 +282,11 @@ void cls_webu_ans::hostname_get()
     hdr = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, MHD_HTTP_HEADER_HOST);
     if (hdr == NULL) {
         hostfull = "//localhost:" +
-            std::to_string(app->conf->webcontrol_port) +
-            app->conf->webcontrol_base_path;
+            std::to_string(app->cfg->webcontrol_port) +
+            app->cfg->webcontrol_base_path;
     } else {
         hostfull = "//" +  std::string(hdr) +
-            app->conf->webcontrol_base_path;
+            app->cfg->webcontrol_base_path;
     }
 
     MOTPLS_LOG(DBG,TYPE_ALL, NO_ERRNO, _("Full Host:  %s"), hostfull.c_str());
@@ -285,7 +348,7 @@ void cls_webu_ans::client_connect()
     it = webu->wb_clients.begin();
     while (it != webu->wb_clients.end()) {
         if ((tm_cnct.tv_sec - it->conn_time.tv_sec) >=
-            (app->conf->webcontrol_lock_minutes*60)) {
+            (app->cfg->webcontrol_lock_minutes*60)) {
             it = webu->wb_clients.erase(it);
         }
         it++;
@@ -340,21 +403,21 @@ mhdrslt cls_webu_ans::failauth_check()
     while (it != webu->wb_clients.end()) {
         if ((it->clientip == clientip) &&
             ((tm_cnct.tv_sec - it->conn_time.tv_sec) <
-             (app->conf->webcontrol_lock_minutes*60)) &&
+             (app->cfg->webcontrol_lock_minutes*60)) &&
             (it->authenticated == false) &&
-            (it->conn_nbr > app->conf->webcontrol_lock_attempts)) {
+            (it->conn_nbr > app->cfg->webcontrol_lock_attempts)) {
             MOTPLS_LOG(EMG, TYPE_STREAM, NO_ERRNO
                 , "Ignoring connection from: %s"
                 , clientip.c_str());
             it->conn_time = tm_cnct;
-            if (app->conf->webcontrol_lock_script != "") {
-                tmp = app->conf->webcontrol_lock_script + " " +
+            if (app->cfg->webcontrol_lock_script != "") {
+                tmp = app->cfg->webcontrol_lock_script + " " +
                     std::to_string(it->userid_fail_nbr) + " " +  clientip;
                 util_exec_command(cam, tmp.c_str(), NULL);
             }
             return MHD_NO;
         } else if ((tm_cnct.tv_sec - it->conn_time.tv_sec) >=
-            (app->conf->webcontrol_lock_minutes*60)) {
+            (app->cfg->webcontrol_lock_minutes*60)) {
             it = webu->wb_clients.erase(it);
         } else {
             it++;
@@ -500,19 +563,19 @@ void cls_webu_ans::mhd_auth_parse()
     myfree(auth_user);
     myfree(auth_pass);
 
-    auth_len = (int)app->conf->webcontrol_authentication.length();
-    col_pos =(char*) strstr(app->conf->webcontrol_authentication.c_str() ,":");
+    auth_len = (int)app->cfg->webcontrol_authentication.length();
+    col_pos =(char*) strstr(app->cfg->webcontrol_authentication.c_str() ,":");
     if (col_pos == NULL) {
         auth_user = (char*)mymalloc((uint)(auth_len+1));
         auth_pass = (char*)mymalloc(2);
         snprintf(auth_user, (uint)auth_len + 1, "%s"
-            ,app->conf->webcontrol_authentication.c_str());
+            ,app->cfg->webcontrol_authentication.c_str());
         snprintf(auth_pass, 2, "%s","");
     } else {
         auth_user = (char*)mymalloc((uint)auth_len - strlen(col_pos) + 1);
         auth_pass =(char*)mymalloc(strlen(col_pos));
         snprintf(auth_user, (uint)auth_len - strlen(col_pos) + 1, "%s"
-            ,app->conf->webcontrol_authentication.c_str());
+            ,app->cfg->webcontrol_authentication.c_str());
         snprintf(auth_pass, strlen(col_pos), "%s", col_pos + 1);
     }
 }
@@ -529,9 +592,9 @@ mhdrslt cls_webu_ans::mhd_auth()
 
     snprintf(auth_realm, WEBUI_LEN_PARM, "%s","Motion");
 
-    if (app->conf->webcontrol_authentication == "") {
+    if (app->cfg->webcontrol_authentication == "") {
         authenticated = true;
-        if (app->conf->webcontrol_auth_method != "none") {
+        if (app->cfg->webcontrol_auth_method != "none") {
             MOTPLS_LOG(NTC, TYPE_STREAM, NO_ERRNO ,_("No webcontrol user:pass provided"));
         }
         return MHD_YES;
@@ -541,9 +604,9 @@ mhdrslt cls_webu_ans::mhd_auth()
         mhd_auth_parse();
     }
 
-    if (app->conf->webcontrol_auth_method == "basic") {
+    if (app->cfg->webcontrol_auth_method == "basic") {
         return mhd_basic();
-    } else if (app->conf->webcontrol_auth_method == "digest") {
+    } else if (app->cfg->webcontrol_auth_method == "digest") {
         return mhd_digest();
     }
 
@@ -553,25 +616,93 @@ mhdrslt cls_webu_ans::mhd_auth()
 
 }
 
+void cls_webu_ans::gzip_deflate()
+{
+    uint sz;
+    int retcd;
+
+    /* Add extra 1024(arbitrary number) bytes to output buffer
+       The buffer MUST be large enough to do in a single call
+       to deflate.  (Not currently coded for multiple calls)
+    */
+    sz = (uint)resp_page.length()+1024;
+
+    myfree(gzip_resp);
+    gzip_resp = (u_char*)mymalloc(sz);
+    gzip_size = 0;
+
+    z_stream zs;
+    zs.zalloc = Z_NULL;
+    zs.zfree = Z_NULL;
+    zs.opaque = Z_NULL;
+    zs.avail_in = (uint)resp_page.length();
+    zs.next_in = (Bytef *)resp_page.c_str();
+    zs.avail_out = sz;
+    zs.next_out = (Bytef *)gzip_resp;
+
+    deflateInit2(&zs
+        , Z_DEFAULT_COMPRESSION
+        , Z_DEFLATED
+        , 15 | 16, 8
+        , Z_DEFAULT_STRATEGY);
+
+    retcd = deflate(&zs, Z_FINISH);
+    if (retcd < Z_OK) {
+        MOTPLS_LOG(ERR, TYPE_STREAM, NO_ERRNO
+            , _("deflate failed: %d") ,retcd);
+        gzip_size = 0;
+    } else {
+        gzip_size = (ulong)zs.total_out;
+    }
+
+    retcd = deflateEnd(&zs);
+    if (retcd < Z_OK) {
+        MOTPLS_LOG(ERR, TYPE_STREAM, NO_ERRNO
+            , _("deflateEnd failed: %d"), retcd);
+        gzip_size = 0;
+    }
+
+    if (zs.avail_in != 0) {
+        MOTPLS_LOG(ERR, TYPE_STREAM, NO_ERRNO
+            , _("deflate failed avail in: %d"), zs.avail_in);
+        gzip_size = 0;
+    }
+
+}
+
 /* Send the response that we created back to the user.  */
 void cls_webu_ans::mhd_send()
 {
     mhdrslt retcd;
     struct MHD_Response *response;
-    p_lst *lst = &webu->wb_headers->params_array;
-    p_it it;
+    int indx;
 
-    response = MHD_create_response_from_buffer(resp_page.length()
-        ,(void *)resp_page.c_str(), MHD_RESPMEM_PERSISTENT);
-    if (!response) {
+    if (gzip_encode == true) {
+        gzip_deflate();
+        if (gzip_size == 0) {
+            gzip_encode = false;
+            resp_page = "Error in gzip response";
+            response = MHD_create_response_from_buffer(resp_page.length()
+                ,(void *)resp_page.c_str(), MHD_RESPMEM_PERSISTENT);
+        } else {
+            response = MHD_create_response_from_buffer(
+                gzip_size, (void *)gzip_resp
+                , MHD_RESPMEM_PERSISTENT);
+        }
+    } else {
+        response = MHD_create_response_from_buffer(resp_page.length()
+            ,(void *)resp_page.c_str(), MHD_RESPMEM_PERSISTENT);
+    }
+    if (response == NULL) {
         MOTPLS_LOG(ERR, TYPE_STREAM, NO_ERRNO, _("Invalid response"));
         return;
     }
 
-    if (webu->wb_headers->params_count > 0) {
-        for (it = lst->begin(); it != lst->end(); it++) {
+    if (webu->wb_headers->params_cnt > 0) {
+        for (indx=0;indx<webu->wb_headers->params_cnt; indx++) {
             MHD_add_response_header (response
-                , it->param_name.c_str(),it->param_value.c_str());
+                ,webu->wb_headers->params_array[indx].param_name.c_str()
+                ,webu->wb_headers->params_array[indx].param_value.c_str());
         }
     }
 
@@ -581,6 +712,10 @@ void cls_webu_ans::mhd_send()
         MHD_add_response_header (response, MHD_HTTP_HEADER_CONTENT_TYPE, "application/json;");
     } else {
         MHD_add_response_header (response, MHD_HTTP_HEADER_CONTENT_TYPE, "text/html");
+    }
+
+    if (gzip_encode == true) {
+        MHD_add_response_header (response, MHD_HTTP_HEADER_CONTENT_ENCODING, "gzip");
     }
 
     retcd = MHD_queue_response (connection, MHD_HTTP_OK, response);
@@ -607,22 +742,25 @@ void cls_webu_ans::bad_request()
 /* Answer the get request from the user */
 void cls_webu_ans::answer_get()
 {
-    MOTPLS_LOG(DBG, TYPE_STREAM, NO_ERRNO ,"processing get");
+    MOTPLS_LOG(DBG, TYPE_STREAM, NO_ERRNO
+        ,"processing get: %s",uri_cmd1.c_str());
 
     if ((uri_cmd1 == "mjpg") || (uri_cmd1 == "mpegts") ||
         (uri_cmd1 == "static")) {
         if (webu_stream == nullptr) {
             webu_stream  = new cls_webu_stream(this);
         }
+        gzip_encode = false;
         webu_stream->main();
 
     } else if (uri_cmd1 == "movies") {
         if (webu_file == nullptr) {
             webu_file = new cls_webu_file(this);
         }
+        gzip_encode = false;
         webu_file->main();
 
-    } else if ((uri_cmd1 == "config.json") ||
+    } else if ((uri_cmd1 == "config.json") || (uri_cmd1 == "log") ||
         (uri_cmd1 == "movies.json") || (uri_cmd1 == "status.json")) {
         if (webu_json == nullptr) {
             webu_json = new cls_webu_json(this);
@@ -646,21 +784,24 @@ mhdrslt cls_webu_ans::answer_main(struct MHD_Connection *p_connection
     cnct_type = WEBUI_CNCT_CONTROL;
     connection = p_connection;
 
+    MHD_get_connection_values (p_connection
+        , MHD_HEADER_KIND, webua_connection_values, this);
+
     if (url.length() == 0) {
         bad_request();
         return MHD_YES;
     }
 
-    if (app->finish_all) {
-        MOTPLS_LOG(NTC, TYPE_STREAM, NO_ERRNO ,_("Shutting down camera"));
-        return MHD_NO;
-    }
-
     if (cam != NULL) {
-        if (cam->finish_dev) {
+        if (cam->finish) {
            MOTPLS_LOG(NTC, TYPE_STREAM, NO_ERRNO ,_("Shutting down camera"));
            return MHD_NO;
         }
+    }
+
+
+    if (check_tls() != 0) {
+        return MHD_NO;
     }
 
     if (clientip.length() == 0) {
@@ -692,7 +833,6 @@ mhdrslt cls_webu_ans::answer_main(struct MHD_Connection *p_connection
             cnct_method = WEBUI_METHOD_GET;
             retcd = MHD_YES;
         }
-
         return retcd;
     }
 
@@ -708,61 +848,10 @@ mhdrslt cls_webu_ans::answer_main(struct MHD_Connection *p_connection
 
 }
 
-cls_webu_ans::cls_webu_ans(ctx_motapp *p_motapp, const char *uri)
-{
-    app = p_motapp;
-    webu = p_motapp->webu;
-
-    char *tmplang;
-
-    url           = "";
-    uri_camid     = "";
-    uri_cmd1      = "";
-    uri_cmd2      = "";
-    uri_cmd3      = "";
-    clientip      = "";
-    lang          = "";                          /* Two digit lang code */
-
-    auth_opaque   = (char*)mymalloc(WEBUI_LEN_PARM);
-    auth_realm    = (char*)mymalloc(WEBUI_LEN_PARM);
-    auth_user     = nullptr;                        /* Buffer to hold the user name*/
-    auth_pass     = nullptr;                        /* Buffer to hold the password */
-    authenticated = false;                       /* boolean for whether we are authenticated*/
-
-    resp_page     = "";                          /* The response being constructed */
-    req_file      = nullptr;
-
-    cnct_type     = WEBUI_CNCT_UNKNOWN;
-    resp_type     = WEBUI_RESP_HTML;             /* Default to html response */
-    cnct_method   = WEBUI_METHOD_GET;
-    camindx       = -1;
-    device_id     = -1;
-
-    tmplang = setlocale(LC_ALL, NULL);
-    if (tmplang == nullptr) {
-        lang = "en";
-    } else {
-        lang.assign(tmplang, 2);
-    }
-    mhd_first = true;
-
-    cam       = nullptr;
-    webu_file = nullptr;
-    webu_html = nullptr;
-    webu_json = nullptr;
-    webu_post = nullptr;
-    webu_stream = nullptr;
-
-    url.assign(uri);
-
-    parms_edit();
-    webu->cnct_cnt++;
-}
-
 void cls_webu_ans::deinit_counter()
 {
     ctx_stream_data *strm;
-    ctx_dev *p_cam;
+    cls_camera *p_cam;
     int indx, cam_max, cam_min;
 
     if (cnct_type < WEBUI_CNCT_JPG_MIN) {
@@ -826,31 +915,104 @@ void cls_webu_ans::deinit_counter()
             }
         pthread_mutex_unlock(&p_cam->stream.mutex);
     }
+    if (device_id == 0) {
+        pthread_mutex_lock(&app->allcam->stream.mutex);
+            if ((cnct_type == WEBUI_CNCT_JPG_FULL) ||
+                (cnct_type == WEBUI_CNCT_TS_FULL)) {
+                strm = &app->allcam->stream.norm;
+            } else if ( (cnct_type == WEBUI_CNCT_JPG_SUB) ||
+                        (cnct_type == WEBUI_CNCT_TS_SUB)) {
+                strm = &app->allcam->stream.sub;
+            } else if ( (cnct_type == WEBUI_CNCT_JPG_MOTION) ||
+                        (cnct_type == WEBUI_CNCT_TS_MOTION )) {
+                strm = &app->allcam->stream.motion;
+            } else if ( (cnct_type == WEBUI_CNCT_JPG_SOURCE) ||
+                        (cnct_type == WEBUI_CNCT_TS_SOURCE)) {
+                strm = &app->allcam->stream.source;
+            } else if ( (cnct_type == WEBUI_CNCT_JPG_SECONDARY) ||
+                        (cnct_type == WEBUI_CNCT_TS_SECONDARY)) {
+                strm = &app->allcam->stream.secondary;
+            } else {
+                strm = &app->allcam->stream.norm;
+            }
+
+            if (strm->all_cnct > 0) {
+                strm->all_cnct--;
+            }
+        pthread_mutex_unlock(&app->allcam->stream.mutex);
+    }
+}
+
+cls_webu_ans::cls_webu_ans(cls_motapp *p_app, const char *uri)
+{
+    app = p_app;
+    webu = p_app->webu;
+
+    char *tmplang;
+
+    url           = "";
+    uri_camid     = "";
+    uri_cmd1      = "";
+    uri_cmd2      = "";
+    uri_cmd3      = "";
+    clientip      = "";
+    lang          = "";                          /* Two digit lang code */
+
+    auth_opaque   = (char*)mymalloc(WEBUI_LEN_PARM);
+    auth_realm    = (char*)mymalloc(WEBUI_LEN_PARM);
+    auth_user     = nullptr;                        /* Buffer to hold the user name*/
+    auth_pass     = nullptr;                        /* Buffer to hold the password */
+    authenticated = false;                       /* boolean for whether we are authenticated*/
+
+    resp_page     = "";                          /* The response being constructed */
+    req_file      = nullptr;
+    gzip_resp     = nullptr;
+    gzip_size     = 0;
+    gzip_encode   = false;
+
+    cnct_type     = WEBUI_CNCT_UNKNOWN;
+    resp_type     = WEBUI_RESP_HTML;             /* Default to html response */
+    cnct_method   = WEBUI_METHOD_GET;
+    camindx       = -1;
+    device_id     = -1;
+
+    tmplang = setlocale(LC_ALL, NULL);
+    if (tmplang == nullptr) {
+        lang = "en";
+    } else {
+        lang.assign(tmplang, 2);
+    }
+    mhd_first = true;
+
+    cam       = nullptr;
+    webu_file = nullptr;
+    webu_html = nullptr;
+    webu_json = nullptr;
+    webu_post = nullptr;
+    webu_stream = nullptr;
+
+    url.assign(uri);
+
+    parms_edit();
+    webu->cnct_cnt++;
+
 }
 
 cls_webu_ans::~cls_webu_ans()
 {
     deinit_counter();
 
-    if (webu_file != nullptr) {
-        delete webu_file;
-    }
-    if (webu_html != nullptr) {
-        delete webu_html;
-    }
-    if (webu_json != nullptr) {
-        delete webu_json;
-    }
-    if (webu_post != nullptr) {
-        delete webu_post;
-    }
-    if (webu_stream != nullptr) {
-        delete webu_stream;
-    }
+    mydelete(webu_file);
+    mydelete(webu_html);
+    mydelete(webu_json);
+    mydelete(webu_post);
+    mydelete(webu_stream);
 
     myfree(auth_user);
     myfree(auth_pass);
     myfree(auth_opaque);
     myfree(auth_realm);
+    myfree(gzip_resp);
+
     webu->cnct_cnt--;
 }

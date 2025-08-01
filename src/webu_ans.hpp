@@ -20,18 +20,12 @@
 #define _INCLUDE_WEBU_ANS_HPP_
     class cls_webu_ans {
         public:
-            cls_webu_ans(ctx_motapp *p_motapp, const char *uri);
+            cls_webu_ans(cls_motapp *p_motapp, const char *uri);
             ~cls_webu_ans();
 
-            mhdrslt answer_main(struct MHD_Connection *connection, const char *method
-                , const char *upload_data, size_t *upload_data_size);
-
-            void            mhd_send();
-            void            bad_request();
-
-            ctx_motapp      *app;
+            cls_motapp      *app;
             cls_webu        *webu;
-            ctx_dev         *cam;
+            cls_camera      *cam;
 
             struct MHD_Connection   *connection;
 
@@ -46,11 +40,19 @@
 
             enum WEBUI_RESP resp_type;      /* indicator for the type of response to provide. */
             std::string     resp_page;      /* The response that will be sent */
+
             int             camindx;        /* Index number of the cam */
             int             device_id;      /* Device id number requested */
             enum WEBUI_CNCT cnct_type;      /* Type of connection we are processing */
             std::string     clientip;       /* IP of the connecting client */
             std::string     hostfull;       /* Full http name for host with port number */
+            bool            gzip_encode;    /* Bool for whether to gzip response */
+
+            void mhd_send();
+            void bad_request();
+
+            mhdrslt answer_main(struct MHD_Connection *connection, const char *method
+                , const char *upload_data, size_t *upload_data_size);
 
         private:
             cls_webu_file   *webu_file;
@@ -66,7 +68,10 @@
             char            *auth_pass;     /* Parsed password from config authentication string*/
             bool            authenticated;  /* Boolean for whether authentication has been passed */
             enum WEBUI_METHOD   cnct_method;    /* Connection method.  Get or Post */
+            u_char  *gzip_resp;     /* Response in gzip format */
+            ulong    gzip_size;     /* Size of response in gzip format */
 
+            int check_tls();
             void parms_edit();
             int parseurl();
             void clientip_get();
@@ -82,6 +87,8 @@
             mhdrslt mhd_auth();
             void deinit_counter();
             void answer_get();
+            void gzip_deflate();
+
     };
 
 #endif

@@ -17,20 +17,11 @@
  *
  */
 
-/* TODO:
- * Determine if we need to have multiple requests or buffers.
- *     (The current logic is just a single request and buffer but
- *      this may need to change to allow for multiple requests or buffers
- *      so as to reduce latency.  As of now, it is kept simple with
- *      a single request and buffer.)
- * Need to determine flags for designating start up, shutdown
- *     etc. and possibly add mutex locking.  Startup currently has
- *     a SLEEP to allow for initialization but this should change
- */
 #include "motionplus.hpp"
+#include "util.hpp"
+#include "camera.hpp"
 #include "conf.hpp"
 #include "logger.hpp"
-#include "util.hpp"
 #include "rotate.hpp"
 #include "libcam.hpp"
 
@@ -220,18 +211,16 @@ void cls_libcam:: log_draft()
 
 void cls_libcam::start_params()
 {
-    p_lst *lst;
-    p_it it;
+    ctx_params_item *itm;
+    int indx;
 
     params = new ctx_params;
-    params->update_params = true;
-    util_parms_parse(params,"libcam_params", conf_libcam_params);
+    util_parms_parse(params,"libcam_params", cam->cfg->libcam_params);
 
-    lst = &params->params_array;
-
-    for (it = lst->begin(); it != lst->end(); it++) {
+    for (indx=0;indx<params->params_cnt;indx++) {
+        itm = &params->params_array[indx];
         MOTPLS_LOG(NTC, TYPE_VIDEO, NO_ERRNO, "%s : %s"
-            ,it->param_name.c_str(), it->param_value.c_str());
+            ,itm->param_name.c_str(), itm->param_value.c_str());
     }
 }
 
@@ -253,17 +242,17 @@ int cls_libcam::start_mgr()
 
     MOTPLS_LOG(NTC, TYPE_VIDEO, NO_ERRNO, "cam_mgr started.");
 
-    if (conf_libcam_device == "camera0"){
+    if (cam->cfg->libcam_device == "camera0"){
         if (cam_mgr->cameras().size() == 0) {
             MOTPLS_LOG(ERR, TYPE_VIDEO, NO_ERRNO
                 , "No camera devices found");
             return -1;
-        };
+        }
         camid = cam_mgr->cameras()[0]->id();
     } else {
         MOTPLS_LOG(ERR, TYPE_VIDEO, NO_ERRNO
             , "Invalid libcam_device '%s'.  The only name supported is 'camera0' "
-            ,conf_libcam_device.c_str());
+            ,cam->cfg->libcam_device.c_str());
         return -1;
     }
     camera = cam_mgr->get(camid);
@@ -456,12 +445,12 @@ void cls_libcam::config_control_item(std::string pname, std::string pvalue)
 
 void cls_libcam::config_controls()
 {
-    int retcd;
-    p_lst *lst = &params->params_array;
-    p_it it;
+    int retcd, indx;
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        config_control_item(it->param_name, it->param_value);
+    for (indx=0;indx<params->params_cnt;indx++) {
+        config_control_item(
+            params->params_array[indx].param_name
+            ,params->params_array[indx].param_value);
     }
 
     retcd = config->validate();
@@ -481,33 +470,33 @@ void cls_libcam::config_controls()
 void cls_libcam:: config_orientation()
 {
     #if (LIBCAMVER >= 2000)
-        int retcd;
+        int retcd, indx;
         std::string adjdesc;
-        p_lst *lst = &params->params_array;
-        p_it it;
+        ctx_params_item *itm;
 
-        for (it = lst->begin(); it != lst->end(); it++) {
-            if (it->param_name == "orientation") {
-                if (it->param_value == "Rotate0") {
+        for (indx=0;indx<params->params_cnt;indx++) {
+            itm = &params->params_array[indx];
+            if (itm->param_name == "orientation") {
+                if (itm->param_value == "Rotate0") {
                     config->orientation = Orientation::Rotate0;
-                } else if (it->param_value == "Rotate0Mirror") {
+                } else if (itm->param_value == "Rotate0Mirror") {
                     config->orientation = Orientation::Rotate0Mirror;
-                } else if (it->param_value == "Rotate180") {
+                } else if (itm->param_value == "Rotate180") {
                     config->orientation = Orientation::Rotate180;
-                } else if (it->param_value == "Rotate180Mirror") {
+                } else if (itm->param_value == "Rotate180Mirror") {
                     config->orientation = Orientation::Rotate180Mirror;
-                } else if (it->param_value == "Rotate90") {
+                } else if (itm->param_value == "Rotate90") {
                     config->orientation = Orientation::Rotate90;
-                } else if (it->param_value == "Rotate90Mirror") {
+                } else if (itm->param_value == "Rotate90Mirror") {
                     config->orientation = Orientation::Rotate90Mirror;
-                } else if (it->param_value == "Rotate270") {
+                } else if (itm->param_value == "Rotate270") {
                     config->orientation = Orientation::Rotate270;
-                } else if (it->param_value == "Rotate270Mirror") {
+                } else if (itm->param_value == "Rotate270Mirror") {
                     config->orientation = Orientation::Rotate270Mirror;
                 } else {
                     MOTPLS_LOG(ERR, TYPE_VIDEO, NO_ERRNO
                         , "Invalid Orientation option: %s."
-                        , it->param_value.c_str());
+                        , itm->param_value.c_str());
                 }
             }
         }
@@ -559,8 +548,8 @@ int cls_libcam::start_config()
 
     config->at(0).pixelFormat = PixelFormat::fromString("YUV420");
 
-    config->at(0).size.width = (uint)conf_width;
-    config->at(0).size.height = (uint)conf_height;
+    config->at(0).size.width = (uint)cam->cfg->width;
+    config->at(0).size.height = (uint)cam->cfg->height;
     config->at(0).bufferCount = 1;
     config->at(0).stride = 0;
 
@@ -584,11 +573,11 @@ int cls_libcam::start_config()
         return -1;
     }
 
-    if ((config->at(0).size.width != (unsigned int)conf_width) ||
-        (config->at(0).size.height != (unsigned int)conf_height)) {
+    if ((config->at(0).size.width != (uint)cam->cfg->width) ||
+        (config->at(0).size.height != (uint)cam->cfg->height)) {
         MOTPLS_LOG(NTC, TYPE_VIDEO, NO_ERRNO
             , "Image size adjusted from %d x %d to %d x %d"
-            , conf_width, conf_height
+            , cam->cfg->width, cam->cfg->height
             , config->at(0).size.width, config->at(0).size.height);
     }
 
@@ -753,7 +742,8 @@ int cls_libcam::libcam_start()
         return -1;
     }
 
-    SLEEP(2,0);
+    cam->watchdog = cam->cfg->watchdog_tmo;
+    SLEEP(1,0);
 
     started_cam = true;
 
@@ -764,7 +754,7 @@ int cls_libcam::libcam_start()
 
 void cls_libcam::libcam_stop()
 {
-    delete params;
+    mydelete(params);
 
     if (started_aqr) {
         camera->stop();
@@ -791,10 +781,47 @@ void cls_libcam::libcam_stop()
         cam_mgr->stop();
         cam_mgr.reset();
     }
+    cam->device_status = STATUS_CLOSED;
     MOTPLS_LOG(NTC, TYPE_VIDEO, NO_ERRNO, "Camera stopped.");
 }
 
 #endif
+
+void cls_libcam::noimage()
+{
+    #ifdef HAVE_LIBCAM
+        int slp_dur;
+
+        if (reconnect_count < 100) {
+            reconnect_count++;
+        } else {
+            if (reconnect_count >= 500) {
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Camera did not reconnect."));
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Checking for camera every 2 hours."));
+                slp_dur = 7200;
+            } else if (reconnect_count >= 200) {
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Camera did not reconnect."));
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Checking for camera every 10 minutes."));
+                reconnect_count++;
+                slp_dur = 600;
+            } else {
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Camera did not reconnect."));
+                MOTPLS_LOG(NTC, TYPE_NETCAM, NO_ERRNO,_("Checking for camera every 30 seconds."));
+                reconnect_count++;
+                slp_dur = 30;
+            }
+            cam->watchdog = slp_dur + (cam->cfg->watchdog_tmo * 3);
+            SLEEP(slp_dur,0);
+            libcam_stop();
+            if (libcam_start() < 0) {
+                MOTPLS_LOG(ERR, TYPE_VIDEO, NO_ERRNO,_("libcam failed to open"));
+                libcam_stop();
+            } else {
+                cam->device_status = STATUS_OPENED;
+            }
+        }
+    #endif
+}
 
 int cls_libcam::next(ctx_image_data *img_data)
 {
@@ -805,6 +832,7 @@ int cls_libcam::next(ctx_image_data *img_data)
             return CAPTURE_FAILURE;
         }
 
+        cam->watchdog = cam->cfg->watchdog_tmo;
         /* Allow time for request to finish.*/
         indx=0;
         while ((req_queue.empty() == true) && (indx < 50)) {
@@ -812,6 +840,7 @@ int cls_libcam::next(ctx_image_data *img_data)
             indx++;
         }
 
+        cam->watchdog = cam->cfg->watchdog_tmo;
         if (req_queue.empty() == false) {
             Request *request = this->req_queue.front();
 
@@ -822,6 +851,8 @@ int cls_libcam::next(ctx_image_data *img_data)
             req_add(request);
 
             cam->rotate->process(img_data);
+            reconnect_count = 0;
+
             return CAPTURE_SUCCESS;
 
         } else {
@@ -833,17 +864,14 @@ int cls_libcam::next(ctx_image_data *img_data)
     #endif
 }
 
-cls_libcam::cls_libcam(ctx_dev *p_cam)
+cls_libcam::cls_libcam(cls_camera *p_cam)
 {
+    cam = p_cam;
     #ifdef HAVE_LIBCAM
         MOTPLS_LOG(NTC, TYPE_VIDEO, NO_ERRNO,_("Opening libcam"));
-        cam = p_cam;
-        conf_libcam_params = cam->conf->libcam_params;
-        conf_libcam_device = cam->conf->libcam_device;
-        conf_width          = cam->conf->width;
-        conf_height         = cam->conf->height;
-
-
+        params = nullptr;
+        reconnect_count = 0;
+        cam->watchdog = cam->cfg->watchdog_tmo * 3; /* 3 is arbitrary multiplier to give startup more time*/
         if (libcam_start() < 0) {
             MOTPLS_LOG(ERR, TYPE_VIDEO, NO_ERRNO,_("libcam failed to open"));
             libcam_stop();
@@ -851,19 +879,16 @@ cls_libcam::cls_libcam(ctx_dev *p_cam)
             cam->device_status = STATUS_OPENED;
         }
     #else
-        (void)p_cam;
         MOTPLS_LOG(NTC, TYPE_VIDEO, NO_ERRNO,_("libcam not available"));
-        p_cam->device_status = STATUS_CLOSED;
+        cam->device_status = STATUS_CLOSED;
     #endif
-
 }
 
 cls_libcam::~cls_libcam()
 {
     #ifdef HAVE_LIBCAM
         libcam_stop();
-        cam->device_status = STATUS_CLOSED;
     #endif
-
+    cam->device_status = STATUS_CLOSED;
 }
 

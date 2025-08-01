@@ -23,7 +23,7 @@
 
     class cls_draw {
         public:
-            cls_draw(ctx_dev *p_cam);
+            cls_draw(cls_camera *p_cam);
             ~cls_draw();
             int text(u_char *image
                 , int width, int height, int startx, int starty
@@ -34,22 +34,19 @@
             void largest_label();
 
         private:
-            ctx_dev *cam;
+            cls_camera *cam;
 
             u_char *char_arr_ptr[ASCII_MAX];
-
-            int cfg_text_scale;
 
             int textn(u_char *image
                 , int startx,  int starty,  int width
                 , const char *text, int len, int factor);
             void init_chars(void);
             void init_scale();
-            void location(ctx_coord *cent, ctx_images *imgs, int width
-                , u_char *new_var, int style, int mode);
+            void location(ctx_coord *cent
+                , ctx_images *imgs, int width, u_char *new_var);
             void red_location(ctx_coord *cent
-                , ctx_images *imgs, int width
-                , u_char *new_var, int style, int mode);
+                , ctx_images *imgs, int width, u_char *new_var);
 
     };
 

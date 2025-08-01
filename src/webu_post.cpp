@@ -17,13 +17,16 @@
 */
 
 #include "motionplus.hpp"
+#include "util.hpp"
+#include "camera.hpp"
+#include "allcam.hpp"
+#include "sound.hpp"
+#include "dbse.hpp"
 #include "conf.hpp"
 #include "logger.hpp"
-#include "util.hpp"
 #include "webu.hpp"
 #include "webu_ans.hpp"
 #include "webu_html.hpp"
-#include "webu_common.hpp"
 #include "webu_post.hpp"
 
 /**************Callback functions for MHD **********************/
@@ -49,12 +52,10 @@ mhdrslt webup_iterate_post (void *ptr, enum MHD_ValueKind kind
 void cls_webu_post::cam_add()
 {
     int indx, maxcnt;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "camera_add") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "camera_add") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Camera add action disabled");
                 return;
             } else {
@@ -88,12 +89,10 @@ void cls_webu_post::cam_add()
 void cls_webu_post::cam_delete()
 {
     int indx, maxcnt;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "camera_delete") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "camera_delete") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Camera delete action disabled");
                 return;
             } else {
@@ -102,12 +101,7 @@ void cls_webu_post::cam_delete()
         }
     }
 
-    if (webua->camindx == -1) {
-        MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "No camera specified for deletion." );
-        return;
-    } else {
-        MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Deleting camera.");
-    }
+    MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Deleting camera.");
 
     app->cam_delete = webua->camindx;
 
@@ -122,6 +116,8 @@ void cls_webu_post::cam_delete()
         app->cam_delete = -1;
         return;
     }
+    webua->cam = nullptr;
+    webua->camindx = -1;
 }
 
 /* Get the command, device_id and camera index from the post data */
@@ -158,25 +154,31 @@ void cls_webu_post::parse_cmd()
         return;
     }
 
-    for (indx=0; indx<app->cam_cnt; indx++) {
-        if (app->cam_list[indx]->device_id == webua->device_id) {
-            webua->camindx = indx;
-            break;
+    if (webua->device_id != 0) {
+        for (indx=0; indx<app->cam_cnt; indx++) {
+            if (app->cam_list[indx]->cfg->device_id == webua->device_id) {
+                webua->camindx = indx;
+                break;
+            }
+        }
+        if (webua->camindx == -1) {
+            MOTPLS_LOG(ERR, TYPE_ALL, NO_ERRNO
+                , "Invalid request.  Device id %d not found"
+                , webua->device_id);
+            webua->device_id = -1;
+            return;
         }
     }
-
 }
 
 /* Process the event end action */
 void cls_webu_post::action_eventend()
 {
     int indx;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "event") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "event") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Event end action disabled");
                 return;
             } else {
@@ -199,12 +201,10 @@ void cls_webu_post::action_eventend()
 void cls_webu_post::action_eventstart()
 {
     int indx;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "event") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "event") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Event start action disabled");
                 return;
             } else {
@@ -212,6 +212,7 @@ void cls_webu_post::action_eventstart()
             }
         }
     }
+
 
     if (webua->device_id == 0) {
         for (indx=0; indx<app->cam_cnt; indx++) {
@@ -227,12 +228,10 @@ void cls_webu_post::action_eventstart()
 void cls_webu_post::action_snapshot()
 {
     int indx;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "snapshot") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "snapshot") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Snapshot action disabled");
                 return;
             } else {
@@ -241,26 +240,24 @@ void cls_webu_post::action_snapshot()
         }
     }
 
+
     if (webua->device_id == 0) {
         for (indx=0; indx<app->cam_cnt; indx++) {
-            app->cam_list[indx]->snapshot = true;
+            app->cam_list[indx]->action_snapshot = true;
         }
     } else {
-        app->cam_list[webua->camindx]->snapshot = true;
+        app->cam_list[webua->camindx]->action_snapshot = true;
     }
 
 }
 
-/* Process the pause action */
-void cls_webu_post::action_pause()
+void cls_webu_post::action_pause_on()
 {
     int indx;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "pause") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "pause") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Pause action disabled");
                 return;
             } else {
@@ -271,24 +268,21 @@ void cls_webu_post::action_pause()
 
     if (webua->device_id == 0) {
         for (indx=0; indx<app->cam_cnt; indx++) {
-            app->cam_list[indx]->pause = true;
+            app->cam_list[indx]->user_pause = "on";
         }
     } else {
-        app->cam_list[webua->camindx]->pause = true;
+        app->cam_list[webua->camindx]->user_pause = "on";
     }
 
 }
 
-/* Process the unpause action */
-void cls_webu_post::action_unpause()
+void cls_webu_post::action_pause_off()
 {
     int indx;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "pause") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "pause") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Pause action disabled");
                 return;
             } else {
@@ -299,10 +293,35 @@ void cls_webu_post::action_unpause()
 
     if (webua->device_id == 0) {
         for (indx=0; indx<app->cam_cnt; indx++) {
-            app->cam_list[indx]->pause = false;
+            app->cam_list[indx]->user_pause = "off";
         }
     } else {
-        app->cam_list[webua->camindx]->pause = false;
+        app->cam_list[webua->camindx]->user_pause = "off";
+    }
+
+}
+
+void cls_webu_post::action_pause_schedule()
+{
+    int indx;
+
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "pause") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
+                MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Pause action disabled");
+                return;
+            } else {
+                break;
+            }
+        }
+    }
+
+    if (webua->device_id == 0) {
+        for (indx=0; indx<app->cam_cnt; indx++) {
+            app->cam_list[indx]->user_pause = "schedule";
+        }
+    } else {
+        app->cam_list[webua->camindx]->user_pause = "schedule";
     }
 
 }
@@ -311,12 +330,10 @@ void cls_webu_post::action_unpause()
 void cls_webu_post::action_restart()
 {
     int indx;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "restart") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "restart") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Restart action disabled");
                 return;
             } else {
@@ -324,18 +341,19 @@ void cls_webu_post::action_restart()
             }
         }
     }
+
     if (webua->device_id == 0) {
         MOTPLS_LOG(NTC, TYPE_STREAM, NO_ERRNO, _("Restarting all cameras"));
         for (indx=0; indx<app->cam_cnt; indx++) {
-            app->cam_list[indx]->restart_dev = true;
-            app->cam_list[indx]->finish_dev = true;
+            app->cam_list[indx]->handler_stop = false;
+            app->cam_list[indx]->restart = true;
         }
     } else {
         MOTPLS_LOG(NTC, TYPE_STREAM, NO_ERRNO
             , _("Restarting camera %d")
-            , app->cam_list[webua->camindx]->device_id);
-        app->cam_list[webua->camindx]->restart_dev = true;
-        app->cam_list[webua->camindx]->finish_dev = true;
+            , app->cam_list[webua->camindx]->cfg->device_id);
+        app->cam_list[webua->camindx]->handler_stop = false;
+        app->cam_list[webua->camindx]->restart = true;
     }
 }
 
@@ -343,12 +361,10 @@ void cls_webu_post::action_restart()
 void cls_webu_post::action_stop()
 {
     int indx;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "stop") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "stop") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Stop action disabled");
                 return;
             } else {
@@ -356,24 +372,25 @@ void cls_webu_post::action_stop()
             }
         }
     }
+
     if (webua->device_id == 0) {
         for (indx=0; indx<app->cam_cnt; indx++) {
             MOTPLS_LOG(NTC, TYPE_STREAM, NO_ERRNO
                 , _("Stopping cam %d")
-                , app->cam_list[indx]->device_id);
-            app->cam_list[indx]->restart_dev = false;
+                , app->cam_list[indx]->cfg->device_id);
+            app->cam_list[indx]->restart = false;
             app->cam_list[indx]->event_stop = true;
             app->cam_list[indx]->event_user = false;
-            app->cam_list[indx]->finish_dev = true;
+            app->cam_list[indx]->handler_stop = true;
         }
     } else {
         MOTPLS_LOG(NTC, TYPE_STREAM, NO_ERRNO
             , _("Stopping cam %d")
-            , app->cam_list[webua->camindx]->device_id);
-        app->cam_list[webua->camindx]->restart_dev = false;
+            , app->cam_list[webua->camindx]->cfg->device_id);
+        app->cam_list[webua->camindx]->restart = false;
         app->cam_list[webua->camindx]->event_stop = true;
         app->cam_list[webua->camindx]->event_user = false;
-        app->cam_list[webua->camindx]->finish_dev = true;
+        app->cam_list[webua->camindx]->handler_stop = true;
     }
 
 }
@@ -382,14 +399,12 @@ void cls_webu_post::action_stop()
 void cls_webu_post::action_user()
 {
     int indx, indx2;
-    ctx_dev *cam;
+    cls_camera *cam;
     std::string tmp;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "action_user") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "action_user") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "User action disabled");
                 return;
             } else {
@@ -418,8 +433,8 @@ void cls_webu_post::action_user()
             snprintf(cam->action_user, 40, "%s", tmp.c_str());
             MOTPLS_LOG(NTC, TYPE_STREAM, NO_ERRNO
                 , _("Executing user action on cam %d")
-                , cam->device_id);
-            util_exec_command(cam, cam->conf->on_action_user.c_str(), NULL);
+                , cam->cfg->device_id);
+            util_exec_command(cam, cam->cfg->on_action_user.c_str(), NULL);
         }
     } else {
         cam = app->cam_list[webua->camindx];
@@ -441,8 +456,8 @@ void cls_webu_post::action_user()
 
         MOTPLS_LOG(NTC, TYPE_STREAM, NO_ERRNO
             , _("Executing user action on cam %d")
-            , cam->device_id);
-        util_exec_command(cam, cam->conf->on_action_user.c_str(), NULL);
+            , cam->cfg->device_id);
+        util_exec_command(cam, cam->cfg->on_action_user.c_str(), NULL);
     }
 
 }
@@ -450,12 +465,11 @@ void cls_webu_post::action_user()
 /* Process the write config action */
 void cls_webu_post::write_config()
 {
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
+    int indx;
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "config_write") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "config_write") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Config write action disabled");
                 return;
             } else {
@@ -464,32 +478,144 @@ void cls_webu_post::write_config()
         }
     }
 
-    conf_parms_write(app);
+    app->conf_src->parms_write();
 
 }
 
+void cls_webu_post::config_set(int indx_parm, std::string parm_vl)
+{
+    std::string parm_nm, parm_vl_dflt, parm_vl_dev;
+    PARM_CAT    parm_ct;
+    int indx;
+
+    parm_nm = config_parms[indx_parm].parm_name;
+    parm_ct = config_parms[indx_parm].parm_cat;
+
+    if (webua->device_id == 0) {
+        app->conf_src->edit_get(parm_nm, parm_vl_dflt, parm_ct);
+        if (parm_vl == parm_vl_dflt) {
+            return;
+        }
+        if (parm_ct == PARM_CAT_00) {
+            app->conf_src->edit_set(parm_nm, parm_vl);
+            config_restart_set("log",0);
+        } else if (parm_ct == PARM_CAT_13) {
+            app->conf_src->edit_set(parm_nm, parm_vl);
+            config_restart_set("webu",0);
+        } else if (parm_ct == PARM_CAT_15) {
+            app->conf_src->edit_set(parm_nm, parm_vl);
+            config_restart_set("dbse",0);
+        } else {
+            app->conf_src->edit_set(parm_nm, parm_vl);
+            if (parm_ct == PARM_CAT_14) {
+                app->cfg->edit_set(parm_nm, parm_vl);
+                app->allcam->all_sizes.reset = true;
+            }
+            for (indx=0;indx<app->cam_cnt;indx++){
+                if (app->cam_list[indx]->handler_running == false) {
+                    app->cfg->edit_set(parm_nm, parm_vl);
+                } else {
+                    app->cam_list[indx]->conf_src->edit_get(
+                        parm_nm, parm_vl_dev, parm_ct);
+                    if (parm_vl_dev == parm_vl_dflt) {
+                        app->cam_list[indx]->conf_src->edit_set(
+                            parm_nm, parm_vl);
+                        config_restart_set("cam",indx);
+                    }
+                }
+            }
+            for (indx=0;indx<app->snd_cnt;indx++) {
+                app->snd_list[indx]->conf_src->edit_get(
+                    parm_nm, parm_vl_dev, parm_ct);
+                if (parm_vl_dev == parm_vl_dflt) {
+                    app->snd_list[indx]->conf_src->edit_set(
+                        parm_nm, parm_vl);
+                    config_restart_set("snd",indx);
+                }
+            }
+        }
+    } else {
+        if ((parm_ct == PARM_CAT_00) ||
+            (parm_ct == PARM_CAT_13) ||
+            (parm_ct == PARM_CAT_15)) {
+            return;
+        }
+        MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Config edit set. %s:%s"
+            ,parm_nm.c_str(), parm_vl.c_str());
+        app->cam_list[webua->camindx]->conf_src->edit_set(
+            parm_nm, parm_vl);
+        if (app->cam_list[webua->camindx]->handler_running == true) {
+            config_restart_set("cam", webua->camindx);
+        } else {
+            app->cam_list[webua->camindx]->cfg->edit_set(
+                parm_nm, parm_vl);
+        }
+    }
+
+}
+
+void cls_webu_post::config_restart_set(std::string p_type, int p_indx)
+{
+    int indx;
+
+    for (indx=0; indx<restart_list.size();indx++) {
+        if ((restart_list[indx].comp_type == p_type) &&
+            (restart_list[indx].comp_indx == p_indx)) {
+            restart_list[indx].restart = true;
+            break;
+        }
+    }
+}
+
+void cls_webu_post::config_restart_reset()
+{
+    ctx_restart_item itm_res;
+    int indx;
+
+    restart_list.clear();
+
+    itm_res.restart = false;
+    itm_res.comp_indx = 0;
+
+    itm_res.comp_type ="log";
+    restart_list.push_back(itm_res);
+
+    itm_res.comp_type ="webu";
+    restart_list.push_back(itm_res);
+
+    itm_res.comp_type ="dbse";
+    restart_list.push_back(itm_res);
+
+    for (indx = 0; indx<app->cam_cnt; indx++) {
+        itm_res.comp_type ="cam";
+        itm_res.comp_indx = indx;
+        restart_list.push_back(itm_res);
+    }
+    for (indx = 0; indx<app->snd_cnt; indx++) {
+        itm_res.comp_type ="snd";
+        itm_res.comp_indx = indx;
+        restart_list.push_back(itm_res);
+    }
+
+}
 /* Process the configuration parameters */
 void cls_webu_post::config()
 {
     int indx, indx2;
     std::string tmpname;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
 
-    if (webua->camindx == -1) {
-        return;
-    }
-
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "config") {
-            if (it->param_value == "off") {
-                MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Config save actions disabled");
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "config") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
+                MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "Config save action disabled");
                 return;
             } else {
                 break;
             }
         }
     }
+
+    config_restart_reset();
 
     for (indx = 0; indx < post_sz; indx++) {
         if (mystrne(post_info[indx].key_nm, "command") &&
@@ -508,8 +634,8 @@ void cls_webu_post::config()
             /* Ignore any requests for parms above webcontrol_parms level. */
             indx2=0;
             while (config_parms[indx2].parm_name != "") {
-                if ((config_parms[indx2].webui_level > app->conf->webcontrol_parms) ||
-                    (config_parms[indx2].webui_level == WEBUI_LEVEL_NEVER) ) {
+                if ((config_parms[indx2].webui_level > app->conf_src->webcontrol_parms) ||
+                    (config_parms[indx2].webui_level == PARM_LEVEL_NEVER) ) {
                     indx2++;
                     continue;
                 }
@@ -520,15 +646,37 @@ void cls_webu_post::config()
             }
 
             if (config_parms[indx2].parm_name != "") {
-                if (config_parms[indx2].parm_cat == PARM_CAT_00) {
-                    conf_edit_set(app->conf
-                        , config_parms[indx2].parm_name
-                        , post_info[indx].key_val);
-                } else {
-                    conf_edit_set(app->cam_list[webua->camindx]->conf
-                        , config_parms[indx2].parm_name
-                        , post_info[indx].key_val);
-                }
+                config_set(indx2, post_info[indx].key_val);
+            }
+        }
+    }
+
+    for (indx = 0; indx < restart_list.size(); indx++) {
+        if (restart_list[indx].restart == true) {
+            if (restart_list[indx].comp_type == "log") {
+                motlog->restart = true;
+                MOTPLS_LOG(DBG, TYPE_ALL, NO_ERRNO,
+                    "Restart request for log");
+            } else if (restart_list[indx].comp_type == "webu") {
+                app->webu->restart = true;
+                MOTPLS_LOG(DBG, TYPE_ALL, NO_ERRNO,
+                    "Restart request for webcontrol");
+            } else if (restart_list[indx].comp_type == "dbse") {
+                app->dbse->restart = true;
+                MOTPLS_LOG(DBG, TYPE_ALL, NO_ERRNO,
+                    "Restart request for database");
+            } else if (restart_list[indx].comp_type == "cam") {
+                app->cam_list[restart_list[indx].comp_indx]->restart = true;
+                MOTPLS_LOG(DBG, TYPE_ALL, NO_ERRNO,
+                    "Restart request for camera %d"
+                    , app->cam_list[restart_list[indx].comp_indx]->cfg->device_id);
+            } else if (restart_list[indx].comp_type == "snd") {
+                app->snd_list[restart_list[indx].comp_indx]->restart = true;
+                MOTPLS_LOG(DBG, TYPE_ALL, NO_ERRNO,
+                    "Restart request for sound %d"
+                    , app->cam_list[restart_list[indx].comp_indx]->cfg->device_id);
+            } else {
+                MOTPLS_LOG(ERR, TYPE_ALL, NO_ERRNO, "Bad programming");
             }
         }
     }
@@ -538,17 +686,16 @@ void cls_webu_post::config()
 /* Process the ptz action */
 void cls_webu_post::ptz()
 {
-    ctx_dev *cam;
-    p_lst *lst = &webu->wb_actions->params_array;
-    p_it it;
+    cls_camera *cam;
+    int indx;
 
     if (webua->camindx == -1) {
         return;
     }
 
-    for (it = lst->begin(); it != lst->end(); it++) {
-        if (it->param_name == "ptz") {
-            if (it->param_value == "off") {
+    for (indx=0;indx<webu->wb_actions->params_cnt;indx++) {
+        if (webu->wb_actions->params_array[indx].param_name == "ptz") {
+            if (webu->wb_actions->params_array[indx].param_value == "off") {
                 MOTPLS_LOG(INF, TYPE_ALL, NO_ERRNO, "PTZ actions disabled");
                 return;
             } else {
@@ -556,37 +703,38 @@ void cls_webu_post::ptz()
             }
         }
     }
+
     cam = app->cam_list[webua->camindx];
 
     if ((post_cmd == "pan_left") &&
-        (cam->conf->ptz_pan_left != "")) {
-        cam->frame_skip = cam->conf->ptz_wait;
-        util_exec_command(cam, cam->conf->ptz_pan_left.c_str(), NULL);
+        (cam->cfg->ptz_pan_left != "")) {
+        cam->frame_skip = cam->cfg->ptz_wait;
+        util_exec_command(cam, cam->cfg->ptz_pan_left.c_str(), NULL);
 
     } else if ((post_cmd == "pan_right") &&
-        (cam->conf->ptz_pan_right != "")) {
-        cam->frame_skip = cam->conf->ptz_wait;
-        util_exec_command(cam, cam->conf->ptz_pan_right.c_str(), NULL);
+        (cam->cfg->ptz_pan_right != "")) {
+        cam->frame_skip = cam->cfg->ptz_wait;
+        util_exec_command(cam, cam->cfg->ptz_pan_right.c_str(), NULL);
 
     } else if ((post_cmd == "tilt_up") &&
-        (cam->conf->ptz_tilt_up != "")) {
-        cam->frame_skip = cam->conf->ptz_wait;
-        util_exec_command(cam, cam->conf->ptz_tilt_up.c_str(), NULL);
+        (cam->cfg->ptz_tilt_up != "")) {
+        cam->frame_skip = cam->cfg->ptz_wait;
+        util_exec_command(cam, cam->cfg->ptz_tilt_up.c_str(), NULL);
 
     } else if ((post_cmd == "tilt_down") &&
-        (cam->conf->ptz_tilt_down != "")) {
-        cam->frame_skip = cam->conf->ptz_wait;
-        util_exec_command(cam, cam->conf->ptz_tilt_down.c_str(), NULL);
+        (cam->cfg->ptz_tilt_down != "")) {
+        cam->frame_skip = cam->cfg->ptz_wait;
+        util_exec_command(cam, cam->cfg->ptz_tilt_down.c_str(), NULL);
 
     } else if ((post_cmd == "zoom_in") &&
-        (cam->conf->ptz_zoom_in != "")) {
-        cam->frame_skip = cam->conf->ptz_wait;
-        util_exec_command(cam, cam->conf->ptz_zoom_in.c_str(), NULL);
+        (cam->cfg->ptz_zoom_in != "")) {
+        cam->frame_skip = cam->cfg->ptz_wait;
+        util_exec_command(cam, cam->cfg->ptz_zoom_in.c_str(), NULL);
 
     } else if ((post_cmd == "zoom_out") &&
-        (cam->conf->ptz_zoom_out != "")) {
-        cam->frame_skip = cam->conf->ptz_wait;
-        util_exec_command(cam, cam->conf->ptz_zoom_out.c_str(), NULL);
+        (cam->cfg->ptz_zoom_out != "")) {
+        cam->frame_skip = cam->cfg->ptz_wait;
+        util_exec_command(cam, cam->cfg->ptz_zoom_out.c_str(), NULL);
 
     } else {
         return;
@@ -599,7 +747,7 @@ void cls_webu_post::process_actions()
 {
     parse_cmd();
 
-    if (post_cmd == "")  {
+    if ((post_cmd == "") || (webua->device_id == -1)) {
         return;
     }
 
@@ -613,10 +761,23 @@ void cls_webu_post::process_actions()
         action_snapshot();
 
     } else if (post_cmd == "pause") {
-        action_pause();
+        MOTPLS_LOG(NTC, TYPE_STREAM, NO_ERRNO
+            , _("pause action deprecated.  Use pause_on"));
+        action_pause_on();
 
     } else if (post_cmd == "unpause") {
-        action_unpause();
+        MOTPLS_LOG(NTC, TYPE_STREAM, NO_ERRNO
+            , _("unpause action deprecated.  Use pause_off"));
+        action_pause_off();
+
+    } else if (post_cmd == "pause_on") {
+        action_pause_on();
+
+    } else if (post_cmd == "pause_off") {
+        action_pause_off();
+
+    } else if (post_cmd == "pause_schedule") {
+        action_pause_schedule();
 
     } else if (post_cmd == "restart") {
         action_restart();

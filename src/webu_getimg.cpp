@@ -17,20 +17,19 @@
 */
 
 #include "motionplus.hpp"
+#include "util.hpp"
 #include "conf.hpp"
 #include "logger.hpp"
-#include "util.hpp"
+#include "camera.hpp"
 #include "picture.hpp"
-#include "webu_getimg.hpp"
 #include "alg_sec.hpp"
+#include "webu_getimg.hpp"
 
-/* NOTE:  These run on the motion_loop thread. */
+/* NOTE:  These run on the camera thread. */
 
 /* Initial the stream context items for the camera */
-void webu_getimg_init(ctx_dev *cam)
+void webu_getimg_init(cls_camera *cam)
 {
-    pthread_mutex_init(&cam->stream.mutex, NULL);
-
     cam->imgs.image_substream = NULL;
 
     cam->stream.norm.jpg_sz = 0;
@@ -76,9 +75,9 @@ void webu_getimg_init(ctx_dev *cam)
 }
 
 /* Free the stream buffers and mutex for shutdown */
-void webu_getimg_deinit(ctx_dev *cam)
+void webu_getimg_deinit(cls_camera *cam)
 {
-    /* NOTE:  This runs on the motion_loop thread. */
+    /* NOTE:  This runs on the camera thread. */
     myfree(cam->imgs.image_substream);
 
     pthread_mutex_lock(&cam->stream.mutex);
@@ -95,12 +94,10 @@ void webu_getimg_deinit(ctx_dev *cam)
         myfree(cam->stream.secondary.img_data) ;
     pthread_mutex_unlock(&cam->stream.mutex);
 
-    pthread_mutex_destroy(&cam->stream.mutex);
-
 }
 
 /* Get a normal image from the motion loop and compress it*/
-static void webu_getimg_norm(ctx_dev *cam)
+static void webu_getimg_norm(cls_camera *cam)
 {
     if ((cam->stream.norm.jpg_cnct == 0) &&
         (cam->stream.norm.ts_cnct == 0) &&
@@ -118,7 +115,7 @@ static void webu_getimg_norm(ctx_dev *cam)
                 cam->stream.norm.jpg_data
                 ,cam->imgs.size_norm
                 ,cam->current_image->image_norm
-                ,cam->conf->stream_quality
+                ,cam->cfg->stream_quality
                 ,cam->imgs.width
                 ,cam->imgs.height);
             cam->stream.norm.consumed = false;
@@ -135,7 +132,7 @@ static void webu_getimg_norm(ctx_dev *cam)
 }
 
 /* Get a substream image from the motion loop and compress it*/
-static void webu_getimg_sub(ctx_dev *cam)
+static void webu_getimg_sub(cls_camera *cam)
 {
     int subsize;
 
@@ -168,7 +165,7 @@ static void webu_getimg_sub(ctx_dev *cam)
                     cam->stream.sub.jpg_data
                     ,subsize
                     ,cam->imgs.image_substream
-                    ,cam->conf->stream_quality
+                    ,cam->cfg->stream_quality
                     ,(cam->imgs.width / 2)
                     ,(cam->imgs.height / 2));
             } else {
@@ -177,7 +174,7 @@ static void webu_getimg_sub(ctx_dev *cam)
                     cam->stream.sub.jpg_data
                     ,cam->imgs.size_norm
                     ,cam->current_image->image_norm
-                    ,cam->conf->stream_quality
+                    ,cam->cfg->stream_quality
                     ,cam->imgs.width
                     ,cam->imgs.height);
             }
@@ -209,7 +206,7 @@ static void webu_getimg_sub(ctx_dev *cam)
 }
 
 /* Get a motion image from the motion loop and compress it*/
-static void webu_getimg_motion(ctx_dev *cam)
+static void webu_getimg_motion(cls_camera *cam)
 {
     if ((cam->stream.motion.jpg_cnct == 0) &&
         (cam->stream.motion.ts_cnct == 0) &&
@@ -226,7 +223,7 @@ static void webu_getimg_motion(ctx_dev *cam)
                 cam->stream.motion.jpg_data
                 ,cam->imgs.size_norm
                 ,cam->imgs.image_motion.image_norm
-                ,cam->conf->stream_quality
+                ,cam->cfg->stream_quality
                 ,cam->imgs.width
                 ,cam->imgs.height);
             cam->stream.motion.consumed = false;
@@ -243,7 +240,7 @@ static void webu_getimg_motion(ctx_dev *cam)
 }
 
 /* Get a source image from the motion loop and compress it*/
-static void webu_getimg_source(ctx_dev *cam)
+static void webu_getimg_source(cls_camera *cam)
 {
     if ((cam->stream.source.jpg_cnct == 0) &&
         (cam->stream.source.ts_cnct == 0) &&
@@ -260,7 +257,7 @@ static void webu_getimg_source(ctx_dev *cam)
                 cam->stream.source.jpg_data
                 ,cam->imgs.size_norm
                 ,cam->imgs.image_virgin
-                ,cam->conf->stream_quality
+                ,cam->cfg->stream_quality
                 ,cam->imgs.width
                 ,cam->imgs.height);
             cam->stream.source.consumed = false;
@@ -277,7 +274,7 @@ static void webu_getimg_source(ctx_dev *cam)
 }
 
 /* Get a secondary image from the motion loop and compress it*/
-static void webu_getimg_secondary(ctx_dev *cam)
+static void webu_getimg_secondary(cls_camera *cam)
 {
      if ((cam->stream.secondary.jpg_cnct == 0) &&
          (cam->stream.secondary.ts_cnct == 0) &&
@@ -314,9 +311,9 @@ static void webu_getimg_secondary(ctx_dev *cam)
 }
 
 /* Get image from the motion loop and compress it*/
-void webu_getimg_main(ctx_dev *cam)
+void webu_getimg_main(cls_camera *cam)
 {
-    /*This is on the motion_loop thread */
+    /*This is on the camera thread */
     pthread_mutex_lock(&cam->stream.mutex);
         webu_getimg_norm(cam);
         webu_getimg_sub(cam);

@@ -17,9 +17,10 @@
  */
 
 #include "motionplus.hpp"
+#include "util.hpp"
+#include "camera.hpp"
 #include "conf.hpp"
 #include "logger.hpp"
-#include "util.hpp"
 #include "netcam.hpp"
 #include "dbse.hpp"
 #include "alg_sec.hpp"
@@ -122,9 +123,9 @@ int cls_movie::get_oformat()
 {
     if (tlapse == TIMELAPSE_APPEND) {
         oc->oformat = av_guess_format("mpeg2video", nullptr, nullptr);
-        oc->video_codec_id = MY_CODEC_ID_MPEG2VIDEO;
+        oc->video_codec_id = AV_CODEC_ID_MPEG2VIDEO;
         full_nm += ".mpg";
-        movie_nm += ".mpg";
+        file_nm += ".mpg";
         if (oc->oformat == nullptr) {
             MOTPLS_LOG(ERR, TYPE_ENCODER, NO_ERRNO
                 ,_("Error setting timelapse append for container %s")
@@ -138,51 +139,51 @@ int cls_movie::get_oformat()
     if (container == "mov") {
         oc->oformat = av_guess_format("mov", nullptr, nullptr);
         full_nm += ".mov";
-        movie_nm += ".mov";
-        oc->video_codec_id = MY_CODEC_ID_H264;
+        file_nm += ".mov";
+        oc->video_codec_id = AV_CODEC_ID_H264;
     }
 
     if (container == "flv") {
         oc->oformat = av_guess_format("flv", nullptr, nullptr);
         full_nm += ".flv";
-        movie_nm += ".flv";
-        oc->video_codec_id = MY_CODEC_ID_FLV1;
+        file_nm += ".flv";
+        oc->video_codec_id = AV_CODEC_ID_FLV1;
     }
 
     if (container == "ogg") {
         oc->oformat = av_guess_format("ogg", nullptr, nullptr);
         full_nm += ".ogg";
-        movie_nm += ".ogg";
-        oc->video_codec_id = MY_CODEC_ID_THEORA;
+        file_nm += ".ogg";
+        oc->video_codec_id = AV_CODEC_ID_THEORA;
     }
 
     if (container == "webm") {
         oc->oformat = av_guess_format("webm", nullptr, nullptr);
         full_nm += ".webm";
-        movie_nm += ".webm";
-        oc->video_codec_id = MY_CODEC_ID_VP8;
+        file_nm += ".webm";
+        oc->video_codec_id = AV_CODEC_ID_VP8;
     }
 
     if (container == "mp4") {
         oc->oformat = av_guess_format("mp4", nullptr, nullptr);
         full_nm += ".mp4";
-        movie_nm += ".mp4";
-        oc->video_codec_id = MY_CODEC_ID_H264;
+        file_nm += ".mp4";
+        oc->video_codec_id = AV_CODEC_ID_H264;
     }
 
     if (container == "mkv") {
         oc->oformat = av_guess_format("matroska", nullptr, nullptr);
         full_nm += ".mkv";
-        movie_nm += ".mkv";
-        oc->video_codec_id = MY_CODEC_ID_H264;
+        file_nm += ".mkv";
+        oc->video_codec_id = AV_CODEC_ID_H264;
     }
 
     if (container == "hevc") {
-        oc->video_codec_id = MY_CODEC_ID_HEVC;
+        oc->video_codec_id = AV_CODEC_ID_HEVC;
         oc->oformat = av_guess_format("mp4", nullptr, nullptr);
         full_nm += ".mp4";
-        movie_nm += ".mp4";
-        oc->video_codec_id = MY_CODEC_ID_HEVC;
+        file_nm += ".mp4";
+        oc->video_codec_id = AV_CODEC_ID_HEVC;
     }
 
     if (oc->oformat == nullptr) {
@@ -193,7 +194,7 @@ int cls_movie::get_oformat()
         return -1;
     }
 
-    if (oc->oformat->video_codec == MY_CODEC_ID_NONE) {
+    if (oc->oformat->video_codec == AV_CODEC_ID_NONE) {
         MOTPLS_LOG(ERR, TYPE_ENCODER, NO_ERRNO, _("Could not get the container"));
         free_context();
         return -1;
@@ -282,12 +283,12 @@ int cls_movie::set_quality()
     int quality;
 
     opts = 0;
-    quality = conf_movie_quality;
+    quality = cam->cfg->movie_quality;
     if (quality > 100) {
         quality = 100;
     }
-    if (ctx_codec->codec_id == MY_CODEC_ID_H264 ||
-        ctx_codec->codec_id == MY_CODEC_ID_HEVC) {
+    if (ctx_codec->codec_id == AV_CODEC_ID_H264 ||
+        ctx_codec->codec_id == AV_CODEC_ID_HEVC) {
         if (quality <= 0) {
             quality = 45; // default to 45%
         }
@@ -316,7 +317,7 @@ int cls_movie::set_quality()
             char crf[10];
             quality = (int)(( (100-quality) * 51)/100);
             snprintf(crf, 10, "%d", quality);
-            if (ctx_codec->codec_id == MY_CODEC_ID_H264) {
+            if (ctx_codec->codec_id == AV_CODEC_ID_H264) {
                 av_opt_set(ctx_codec->priv_data, "profile", "high", 0);
             }
             av_opt_set(ctx_codec->priv_data, "crf", crf, 0);
@@ -327,7 +328,7 @@ int cls_movie::set_quality()
         /* The selection of 8000 is a subjective number based upon viewing output files */
         if (quality > 0) {
             quality =(int)(((100-quality)*(100-quality)*(100-quality) * 8000) / 1000000) + 1;
-            ctx_codec->flags |= MY_CODEC_FLAG_QSCALE;
+            ctx_codec->flags |= AV_CODEC_FLAG_QSCALE;
             ctx_codec->global_quality=quality;
         }
     }
@@ -417,14 +418,14 @@ int cls_movie::set_codec()
 
     ctx_codec->codec_id      = codec->id;
     ctx_codec->codec_type    = AVMEDIA_TYPE_VIDEO;
-    ctx_codec->bit_rate      = conf_movie_bps;
+    ctx_codec->bit_rate      = cam->cfg->movie_bps;
     ctx_codec->width         = width;
     ctx_codec->height        = height;
     ctx_codec->time_base.num = 1;
     ctx_codec->time_base.den = fps;
-    ctx_codec->pix_fmt   = MY_PIX_FMT_YUV420P;
+    ctx_codec->pix_fmt   = AV_PIX_FMT_YUV420P;
     ctx_codec->max_b_frames  = 0;
-    ctx_codec->flags |= MY_CODEC_FLAG_GLOBAL_HEADER;
+    ctx_codec->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 
     if (set_quality() < 0) {
         MOTPLS_LOG(ERR, TYPE_ENCODER, NO_ERRNO, _("Unable to set quality"));
@@ -561,9 +562,9 @@ int cls_movie::set_picture()
         return -1;
     }
 
-    if (conf_movie_quality) {
+    if (cam->cfg->movie_quality) {
         picture->quality = (int)(FF_LAMBDA_MAX *
-            (float)((100-conf_movie_quality)/100))+1;
+            (float)((100-cam->cfg->movie_quality)/100))+1;
     }
 
     picture->linesize[0] = ctx_codec->width;
@@ -596,12 +597,8 @@ int cls_movie::set_outputfile()
     if ((timelapse_exists(full_nm.c_str()) == 0) || (tlapse != TIMELAPSE_APPEND)) {
         clock_gettime(CLOCK_MONOTONIC, &cb_st_ts);
         retcd = avio_open(&oc->pb, full_nm.c_str()
-            , MY_FLAG_WRITE|AVIO_FLAG_NONBLOCK);
+            , AVIO_FLAG_WRITE|AVIO_FLAG_NONBLOCK);
         if (retcd < 0) {
-            av_strerror(retcd, errstr, sizeof(errstr));
-            MOTPLS_LOG(ERR, TYPE_ENCODER, SHOW_ERRNO
-                ,_("avio_open: %s File %s")
-                , errstr, full_nm.c_str());
             if (errno == ENOENT) {
                 if (mycreate_path(full_nm.c_str()) == -1) {
                     remove(full_nm.c_str());
@@ -609,7 +606,7 @@ int cls_movie::set_outputfile()
                     return -1;
                 }
                 clock_gettime(CLOCK_MONOTONIC, &cb_st_ts);
-                retcd = avio_open(&oc->pb, full_nm.c_str(), MY_FLAG_WRITE| AVIO_FLAG_NONBLOCK);
+                retcd = avio_open(&oc->pb, full_nm.c_str(), AVIO_FLAG_WRITE| AVIO_FLAG_NONBLOCK);
                 if (retcd < 0) {
                     av_strerror(retcd, errstr, sizeof(errstr));
                     MOTPLS_LOG(ERR, TYPE_ENCODER, SHOW_ERRNO
@@ -620,9 +617,10 @@ int cls_movie::set_outputfile()
                     return -1;
                 }
             } else {
+                av_strerror(retcd, errstr, sizeof(errstr));
                 MOTPLS_LOG(ERR, TYPE_ENCODER, SHOW_ERRNO
-                    ,_("Error opening file %s")
-                    , full_nm.c_str());
+                    ,_("avio_open: %s File %s")
+                    , errstr, full_nm.c_str());
                 remove(full_nm.c_str());
                 free_context();
                 return -1;
@@ -772,27 +770,40 @@ int cls_movie::passthru_pktpts()
 
     if (pkt->pts != AV_NOPTS_VALUE) {
         if (pkt->pts < base_pdts) {
-            ts_interval = 0;
+            MOTPLS_LOG(ERR, TYPE_ENCODER, NO_ERRNO, "Invalid pkt->pts");
+            return -1;
         } else {
             ts_interval = pkt->pts - base_pdts;
         }
         pkt->pts = av_rescale_q(ts_interval
             , netcam_data->transfer_format->streams[indx]->time_base, tmpbase);
+    } else {
+        MOTPLS_LOG(ERR, TYPE_ENCODER, NO_ERRNO, "pkt->pts is AV_NOPTS_VALUE");
+        return -1;
     }
 
     if (pkt->dts != AV_NOPTS_VALUE) {
         if (pkt->dts < base_pdts) {
-            ts_interval = 0;
+            MOTPLS_LOG(ERR, TYPE_ENCODER, NO_ERRNO, "pkt->dts is invalid");
+            return -1;
         } else {
             ts_interval = pkt->dts - base_pdts;
         }
         pkt->dts = av_rescale_q(ts_interval
             , netcam_data->transfer_format->streams[indx]->time_base, tmpbase);
+    } else {
+        MOTPLS_LOG(ERR, TYPE_ENCODER, NO_ERRNO, "pkt->dts is AV_NOPTS_VALUE");
+        return -1;
     }
 
     ts_interval = pkt->duration;
     pkt->duration = av_rescale_q(ts_interval
         , netcam_data->transfer_format->streams[indx]->time_base, tmpbase);
+
+    if ((pkt->pts == AV_NOPTS_VALUE) || (pkt->dts == AV_NOPTS_VALUE)) {
+        MOTPLS_LOG(ERR, TYPE_ENCODER, NO_ERRNO, "pkt->dts or pkt->pts is AV_NOPTS_VALUE");
+        return -1;
+    }
 
     /*
     MOTPLS_LOG(INF, TYPE_ENCODER, NO_ERRNO
@@ -855,33 +866,33 @@ void cls_movie::passthru_minpts()
             if ((netcam_data->pktarray[indx].packet->stream_index == indx_audio) &&
                 (netcam_data->pktarray[indx].packet->pts != AV_NOPTS_VALUE)) {
                 pass_audio_base = netcam_data->pktarray[indx].packet->pts;
-            };
+            }
             if ((netcam_data->pktarray[indx].packet->stream_index == indx_video) &&
                 (netcam_data->pktarray[indx].packet->pts != AV_NOPTS_VALUE)) {
                 pass_video_base = netcam_data->pktarray[indx].packet->pts;
-            };
+            }
         }
         for (indx = 0; indx < netcam_data->pktarray_size; indx++) {
             if ((netcam_data->pktarray[indx].packet->stream_index == indx_audio) &&
                 (netcam_data->pktarray[indx].packet->pts != AV_NOPTS_VALUE) &&
                 (netcam_data->pktarray[indx].packet->pts < pass_audio_base)) {
                 pass_audio_base = netcam_data->pktarray[indx].packet->pts;
-            };
+            }
             if ((netcam_data->pktarray[indx].packet->stream_index == indx_audio) &&
                 (netcam_data->pktarray[indx].packet->dts != AV_NOPTS_VALUE) &&
                 (netcam_data->pktarray[indx].packet->dts < pass_audio_base)) {
                 pass_audio_base = netcam_data->pktarray[indx].packet->dts;
-            };
+            }
             if ((netcam_data->pktarray[indx].packet->stream_index == indx_video) &&
                 (netcam_data->pktarray[indx].packet->pts != AV_NOPTS_VALUE) &&
                 (netcam_data->pktarray[indx].packet->pts < pass_video_base)) {
                 pass_video_base = netcam_data->pktarray[indx].packet->pts;
-            };
+            }
             if ((netcam_data->pktarray[indx].packet->stream_index == indx_video) &&
                 (netcam_data->pktarray[indx].packet->dts != AV_NOPTS_VALUE) &&
                 (netcam_data->pktarray[indx].packet->dts < pass_video_base)) {
                 pass_video_base = netcam_data->pktarray[indx].packet->dts;
-            };
+            }
         }
     pthread_mutex_unlock(&netcam_data->mutex_pktarray);
 
@@ -1041,7 +1052,7 @@ int cls_movie::passthru_streams()
     int         retcd, indx;
     AVStream    *stream_in;
 
-    if (netcam_data->finish == true) {
+    if (netcam_data->handler_stop == true) {
         return -1;
     }
 
@@ -1162,16 +1173,16 @@ void cls_movie::put_pix_yuv420(ctx_image_data *img_data)
 void cls_movie::on_movie_start()
 {
     MOTPLS_LOG(DBG, TYPE_EVENTS, NO_ERRNO, _("Creating movie: %s"),full_nm.c_str());
-    if (conf_on_movie_start != "") {
-        util_exec_command(cam, conf_on_movie_start.c_str(), full_nm.c_str());
+    if (cam->cfg->on_movie_start != "") {
+        util_exec_command(cam, cam->cfg->on_movie_start.c_str(), full_nm.c_str());
     }
 }
 
 void cls_movie::on_movie_end()
 {
     MOTPLS_LOG(DBG, TYPE_EVENTS, NO_ERRNO, _("Finished movie: %s"),full_nm.c_str());
-    if (conf_on_movie_end != "") {
-        util_exec_command(cam, conf_on_movie_end.c_str(), full_nm.c_str());
+    if (cam->cfg->on_movie_end != "") {
+        util_exec_command(cam, cam->cfg->on_movie_end.c_str(), full_nm.c_str());
     }
 }
 
@@ -1269,24 +1280,25 @@ void cls_movie::stop()
     }
 
     if ((movie_type == "norm") || (movie_type == "motion") || (movie_type == "extpipe")) {
-        cam->filetype = FTYPE_MOVIE;
         on_movie_end();
-        cam->motapp->dbse->exec(cam, full_nm, "movie_end");
-        if ((conf_movie_retain == "secondary") &&
-            (cam->algsec->isdetected == false) && (cam->algsec_inuse)) {
+        cam->app->dbse->exec(cam, full_nm, "movie_end");
+        if ((cam->cfg->movie_retain == "secondary") &&
+            (cam->algsec->detected == false) &&
+            (cam->algsec->method != "none")) {
             if (remove(full_nm.c_str()) != 0) {
                 MOTPLS_LOG(ERR, TYPE_EVENTS, SHOW_ERRNO
                     , _("Unable to remove file %s"), full_nm.c_str());
             } else {
-                cam->motapp->dbse->movielist_add(cam, this, ts);
+                cam->app->dbse->filelist_add(cam, ts, "movie"
+                    , file_nm, full_nm, file_dir);
             }
         } else {
-            cam->motapp->dbse->movielist_add(cam, this, ts);
+            cam->app->dbse->filelist_add(cam, ts, "movie"
+                    , file_nm, full_nm, file_dir);
         }
     } else if (movie_type == "timelapse") {
-        cam->filetype = FTYPE_MOVIE_TIMELAPSE;
         on_movie_end();
-        cam->motapp->dbse->exec(cam, full_nm, "movie_end");
+        cam->app->dbse->exec(cam, full_nm, "movie_end");
     } else {
         MOTPLS_LOG(ERR, TYPE_EVENTS, NO_ERRNO,_("Invalid movie type"));
     }
@@ -1399,7 +1411,7 @@ void cls_movie::init_container()
     int codenbr;
     size_t col_pos;
 
-    if (conf_container == "test") {
+    if (cam->cfg->movie_container == "test") {
         MOTPLS_LOG(NTC, TYPE_ENCODER, NO_ERRNO, "Running test of the various output formats.");
         codenbr = cam->event_curr_nbr % 10;
         if (codenbr == 1) {
@@ -1424,7 +1436,7 @@ void cls_movie::init_container()
             container = "mkv";
         }
     } else {
-        container = conf_container;
+        container = cam->cfg->movie_container;
     }
 
     col_pos = container.find(":");
@@ -1441,22 +1453,23 @@ void cls_movie::start_norm()
 {
     char tmp[PATH_MAX];
 
-    if (conf_movie_output == false) {
+    if (cam->cfg->movie_output == false) {
         is_running = false;
         return;
     }
 
     init_container();
 
-    mystrftime(cam, tmp, sizeof(tmp), conf_movie_filename.c_str(), nullptr);
+    mystrftime(cam, tmp, sizeof(tmp), cam->cfg->movie_filename.c_str(), nullptr);
 
-    movie_nm = tmp;
-    movie_dir = conf_target_dir;
+    file_nm = tmp;
     if (container =="test") {
-        full_nm = movie_dir + "/"  + container + "_" + movie_nm;
+        full_nm = cam->cfg->target_dir + "/"  + container + "_" + file_nm;
     } else {
-        full_nm = movie_dir + "/"  + movie_nm;
+        full_nm = cam->cfg->target_dir + "/"  + file_nm;
     }
+    file_dir =full_nm.substr(0,full_nm.find_last_of("/"));
+    file_nm = full_nm.substr(file_dir.length()+1);
 
     if (cam->imgs.size_high > 0) {
         width  = cam->imgs.width_high;
@@ -1478,7 +1491,7 @@ void cls_movie::start_norm()
     base_pts = 0;
     gop_cnt = 0;
 
-    if (conf_container == "test") {
+    if (cam->cfg->movie_container == "test") {
         test_mode = true;
     } else {
         test_mode = false;
@@ -1492,11 +1505,9 @@ void cls_movie::start_norm()
         return;
     }
 
-    cam->filetype = FTYPE_MOVIE;
-
     on_movie_start();
 
-    cam->motapp->dbse->exec(cam, full_nm, "movie_start");
+    cam->app->dbse->exec(cam, full_nm, "movie_start");
 
     is_running = true;
 
@@ -1507,7 +1518,7 @@ void cls_movie::start_motion()
     char tmp[PATH_MAX];
     ctx_image_data save_data;
 
-    if (conf_movie_output_motion == false) {
+    if (cam->cfg->movie_output_motion == false) {
         is_running = false;
         return;
     }
@@ -1517,16 +1528,17 @@ void cls_movie::start_motion()
     memcpy(&save_data, cam->current_image, sizeof(ctx_image_data));
         memcpy(cam->current_image, &cam->imgs.image_motion, sizeof(ctx_image_data));
         mystrftime(cam, tmp, sizeof(tmp)
-            , conf_movie_filename.c_str(), nullptr);
+            , cam->cfg->movie_filename.c_str(), nullptr);
     memcpy(cam->current_image, &save_data, sizeof(ctx_image_data));
 
-    movie_nm.assign(tmp).append("m");
-    movie_dir = conf_target_dir;
+    file_nm.assign(tmp).append("m");
     if (container =="test") {
-        full_nm = movie_dir + "/"  + container + "_" + movie_nm;
+        full_nm = cam->cfg->target_dir + "/"  + container + "_" + file_nm;
     } else {
-        full_nm = movie_dir + "/"  + movie_nm;
+        full_nm = cam->cfg->target_dir + "/"  + file_nm;
     }
+    file_dir =full_nm.substr(0,full_nm.find_last_of("/"));
+    file_nm = full_nm.substr(file_dir.length()+1);
 
     pkt = nullptr;
     width  = cam->imgs.width;
@@ -1554,9 +1566,8 @@ void cls_movie::start_motion()
         return;
     }
 
-    cam->filetype = FTYPE_MOVIE;
     on_movie_start();
-    cam->motapp->dbse->exec(cam, full_nm, "movie_start");
+    cam->app->dbse->exec(cam, full_nm, "movie_start");
     is_running = true;
 
 }
@@ -1565,11 +1576,12 @@ void cls_movie::start_timelapse()
 {
     char tmp[PATH_MAX];
 
-    mystrftime(cam, tmp, sizeof(tmp), conf_timelapse_filename.c_str(), nullptr);
+    mystrftime(cam, tmp, sizeof(tmp), cam->cfg->timelapse_filename.c_str(), nullptr);
 
-    movie_nm = tmp;
-    movie_dir = conf_target_dir.c_str();
-    full_nm = movie_dir + "/" + movie_nm;
+    file_nm = tmp;
+    full_nm = cam->cfg->target_dir + "/" + file_nm;
+    file_dir =full_nm.substr(0,full_nm.find_last_of("/"));
+    file_nm = full_nm.substr(file_dir.length()+1);
 
     if ((cam->imgs.size_high > 0) && (cam->movie_passthrough == false)) {
         width  = cam->imgs.width_high;
@@ -1581,7 +1593,7 @@ void cls_movie::start_timelapse()
         high_resolution = false;
     }
     pkt = nullptr;
-    fps = conf_timelapse_fps;
+    fps = cam->cfg->timelapse_fps;
     start_time.tv_sec = cam->current_image->imgts.tv_sec;
     start_time.tv_nsec = cam->current_image->imgts.tv_nsec;
     last_pts = -1;
@@ -1592,7 +1604,7 @@ void cls_movie::start_timelapse()
     passthrough = false;
     netcam_data = nullptr;
 
-    if (conf_timelapse_container == "mpg") {
+    if (cam->cfg->timelapse_container == "mpg") {
         MOTPLS_LOG(NTC, TYPE_EVENTS, NO_ERRNO, _("Timelapse using mpg container."));
         MOTPLS_LOG(NTC, TYPE_EVENTS, NO_ERRNO, _("Events will be appended to file"));
         tlapse = TIMELAPSE_APPEND;
@@ -1610,9 +1622,8 @@ void cls_movie::start_timelapse()
         return;
     }
 
-    cam->filetype = FTYPE_MOVIE_TIMELAPSE;
     on_movie_start();
-    cam->motapp->dbse->exec(cam, full_nm, "movie_start");
+    cam->app->dbse->exec(cam, full_nm, "movie_start");
 
     is_running = true;
 }
@@ -1621,25 +1632,25 @@ void cls_movie::start_extpipe()
 {
     char tmp[PATH_MAX];
 
-    if (conf_movie_extpipe_use == false) {
+    if (cam->cfg->movie_extpipe_use == false) {
         is_running = false;
         return;
     }
 
-    mystrftime(cam, tmp, sizeof(tmp), conf_movie_filename.c_str(), nullptr);
+    mystrftime(cam, tmp, sizeof(tmp), cam->cfg->movie_filename.c_str(), nullptr);
 
-    movie_nm = tmp;
-    movie_dir = conf_target_dir;
-
-    if (conf_movie_output) {
+    file_nm = tmp;
+    if (cam->cfg->movie_output) {
         MOTPLS_LOG(NTC, TYPE_STREAM, NO_ERRNO
             , _("Requested extpipe in addition to movie_output."));
         MOTPLS_LOG(NTC, TYPE_STREAM, NO_ERRNO
             , _("Adjusting file name of extpipe output."));
-        full_nm = movie_dir + "/"  + movie_nm + "p";
+        full_nm = cam->cfg->target_dir + "/"  + file_nm + "p";
     } else {
-        full_nm = movie_dir + "/"  + movie_nm;
+        full_nm = cam->cfg->target_dir + "/"  + file_nm;
     }
+    file_dir =full_nm.substr(0,full_nm.find_last_of("/"));
+    file_nm = full_nm.substr(file_dir.length()+1);
 
     if (mycreate_path(full_nm.c_str()) == -1) {
         MOTPLS_LOG(ERR, TYPE_EVENTS, SHOW_ERRNO, _("create path failed"));
@@ -1648,7 +1659,7 @@ void cls_movie::start_extpipe()
 
     memset(&tmp,0,PATH_MAX);
     mystrftime(cam, tmp, sizeof(tmp)
-        , conf_movie_extpipe.c_str(), full_nm.c_str());
+        , cam->cfg->movie_extpipe.c_str(), full_nm.c_str());
 
     MOTPLS_LOG(NTC, TYPE_EVENTS, NO_ERRNO, _("extpipe cmd: %s"), tmp);
 
@@ -1660,15 +1671,18 @@ void cls_movie::start_extpipe()
 
     setbuf(extpipe_stream, nullptr);
 
-    cam->filetype = FTYPE_MOVIE;
     on_movie_start();
-    cam->motapp->dbse->exec(cam, full_nm, "movie_start");
+    cam->app->dbse->exec(cam, full_nm, "movie_start");
     is_running = true;
 
 }
 
 void cls_movie::start()
 {
+    if (is_running == true) {
+        return;
+    }
+
     if (movie_type == "norm") {
         start_norm();
     } else if (movie_type == "motion") {
@@ -1682,27 +1696,6 @@ void cls_movie::start()
     }
 }
 
-void cls_movie::init_conf()
-{
-    /* copy conf parms so we do not conflict with web updates*/
-    conf_container          = cam->conf->movie_container;
-    conf_target_dir         = cam->conf->target_dir;
-    conf_movie_filename     = cam->conf->movie_filename;
-    conf_timelapse_filename = cam->conf->timelapse_filename;
-    conf_timelapse_container = cam->conf->timelapse_container;
-    conf_movie_quality      = cam->conf->movie_quality;
-    conf_movie_bps          = cam->conf->movie_bps;
-    conf_timelapse_fps      = cam->conf->timelapse_fps;
-    conf_movie_output       = cam->conf->movie_output;
-    conf_movie_output_motion = cam->conf->movie_output_motion;
-    conf_movie_extpipe_use  = cam->conf->movie_extpipe_use;
-    conf_movie_extpipe      = cam->conf->movie_extpipe;
-    conf_movie_retain       = cam->conf->movie_retain;
-    conf_on_movie_start     = cam->conf->on_movie_start;
-    conf_on_movie_end       = cam->conf->on_movie_end;
-
-}
-
 void cls_movie::init_vars()
 {
     cb_st_ts.tv_nsec = 0;
@@ -1710,8 +1703,8 @@ void cls_movie::init_vars()
     cb_cr_ts = cb_st_ts;
     cb_dur =0;
     full_nm = "";
-    movie_nm = "";
-    movie_dir = "";
+    file_nm = "";
+    file_dir = "";
 
     oc = nullptr;
     strm_video = nullptr;
@@ -1746,15 +1739,13 @@ void cls_movie::init_vars()
 
 }
 
-cls_movie::cls_movie(ctx_dev *p_cam, std::string pmovie_type)
+cls_movie::cls_movie(cls_camera *p_cam, std::string pmovie_type)
 {
     cam = p_cam;
 
     is_running = false;
 
     movie_type = pmovie_type;
-
-    init_conf();
 
     init_vars();
 }
